@@ -78,6 +78,8 @@ pub fn reinterpret_insertions(
     let mut current_clip_left = alignment.soft_clip_left;
     let mut ref_pos = alignment.contig_start;
     let mut query_pos = alignment.soft_clip_left;
+    let mut duplications = 0;
+    let mut multi_copy_duplications = 0;
 
     for OpLen { op, len } in alignment.cigar.iter() {
         if op == CigarOperation::Insertion
@@ -113,6 +115,11 @@ pub fn reinterpret_insertions(
                 query.len(),
                 &aligner.scores,
             ) {
+                duplications += 1;
+                if !duplication.inner.is_empty() {
+                    multi_copy_duplications += 1;
+                }
+
                 alignments.push(head);
                 alignments.extend(inner_alignments);
                 current_cigar = duplication.tail.cigar;
@@ -144,7 +151,9 @@ pub fn reinterpret_insertions(
         return vec![alignment];
     };
     alignments.push(last);
-    details.duplications += alignments.len() - 1;
+    details.duplications += duplications;
+    details.multi_copy_duplications += multi_copy_duplications;
+    details.duplication_copies += alignments.len() - 1;
 
     alignments
 }

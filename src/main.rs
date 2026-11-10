@@ -986,6 +986,14 @@ fn print_statistics(
         details.align.duplications
     );
     debug!(
+        "Duplications with more than one copy:     {:12}",
+        details.align.multi_copy_duplications
+    );
+    debug!(
+        "Copies reported as duplications:          {:12}",
+        details.align.duplication_copies
+    );
+    debug!(
         "Supplementary candidates:                 {:12}               Per read: {:7.1}",
         details.align.supplementary_candidates,
         details.align.supplementary_candidates as f64 / details.chain.n_reads as f64
