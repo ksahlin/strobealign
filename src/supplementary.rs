@@ -129,12 +129,12 @@ fn alignment_gaps(primary: &Alignment, candidate: &Alignment, read_len: usize) -
     if candidate.soft_clip_left >= primary.soft_clip_left {
         (
             candidate.soft_clip_left as i64 - (read_len - primary.soft_clip_right) as i64,
-            candidate.contig_start as i64 - (primary.contig_start + primary.length) as i64,
+            candidate.contig_start as i64 - (primary.contig_start + primary.ref_span) as i64,
         )
     } else {
         (
             primary.soft_clip_left as i64 - (read_len - candidate.soft_clip_right) as i64,
-            primary.contig_start as i64 - (candidate.contig_start + candidate.length) as i64,
+            primary.contig_start as i64 - (candidate.contig_start + candidate.ref_span) as i64,
         )
     }
 }

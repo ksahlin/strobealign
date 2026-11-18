@@ -202,7 +202,7 @@ fn build_alignment(
         contig_id: source.contig_id,
         is_revcomp: source.is_revcomp,
         contig_start: ref_start,
-        length: ref_span,
+        ref_span,
         soft_clip_left,
         soft_clip_right,
         edit_distance: cigar.edit_distance(),

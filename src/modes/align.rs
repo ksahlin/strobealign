@@ -96,7 +96,7 @@ pub struct Alignment {
     pub soft_clip_left: usize,
     pub soft_clip_right: usize,
     pub score: u32,
-    pub length: usize,
+    pub ref_span: usize,
     pub is_revcomp: bool,
     /// Whether a gapped alignment function was used to obtain this alignment
     /// (even if true, the alignment can still be without gaps)
@@ -419,13 +419,13 @@ impl SamOutput {
 
                         // TLEN
                         let template_length = if mate.contig_start > this.contig_start {
-                            (mate.contig_start - this.contig_start + mate.length) as isize
+                            (mate.contig_start - this.contig_start + mate.ref_span) as isize
                         } else if this.contig_start > mate.contig_start {
-                            -((this.contig_start - mate.contig_start + this.length) as isize)
+                            -((this.contig_start - mate.contig_start + this.ref_span) as isize)
                         } else if i == 0 {
-                            -(mate.length as isize)
+                            -(mate.ref_span as isize)
                         } else {
-                            this.length as isize
+                            this.ref_span as isize
                         };
                         sam_records[i].template_len = Some(template_length as i32);
                     }
@@ -812,7 +812,7 @@ pub fn extend_seed_in_interval(
         score: info.score,
         contig_id,
         contig_start: result_start,
-        length: info.ref_span(),
+        ref_span: info.ref_span(),
         is_revcomp: chain.is_revcomp,
         gapped,
         collisions,
@@ -1291,7 +1291,7 @@ fn rescue_align(
             soft_clip_left: info.query_start,
             soft_clip_right: read_len - info.query_end,
             score: info.score,
-            length: info.ref_span(),
+            ref_span: info.ref_span(),
             cigar: info.cigar,
             is_revcomp: !mate_chain.is_revcomp,
             gapped: true,
@@ -1633,7 +1633,7 @@ mod tests {
             edit_distance: 0,
             soft_clip_left: 0,
             soft_clip_right: 0,
-            length: 50,
+            ref_span: 50,
             cigar: Default::default(),
             gapped: false,
             collisions: 0,
@@ -1650,7 +1650,7 @@ mod tests {
             soft_clip_left: 0,
             soft_clip_right: 0,
             score: 0,
-            length: 0,
+            ref_span: 0,
             is_revcomp: false,
             gapped: false,
             collisions: 0,
@@ -1675,7 +1675,7 @@ mod tests {
             soft_clip_left: 0,
             soft_clip_right: 70,
             score: 60,
-            length: 40,
+            ref_span: 40,
             is_revcomp: false,
             gapped: false,
             anchors: 0,
@@ -1689,7 +1689,7 @@ mod tests {
             soft_clip_left: 40,
             soft_clip_right: 0,
             score: 55,
-            length: 70,
+            ref_span: 70,
             is_revcomp: true,
             gapped: false,
             anchors: 0,
