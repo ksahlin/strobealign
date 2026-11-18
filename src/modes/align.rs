@@ -631,7 +631,6 @@ pub fn align_single_end_read(
             if (alignment.score as f32) < min_secondary_score {
                 break;
             }
-            // TODO .clone()
             sam_records.push(sam_output.make_mapped_record(
                 alignment,
                 refseq,
@@ -1056,7 +1055,6 @@ fn extend_paired_seeds(
 
     let reads = [read1, read2];
     // Cache for already computed alignments. Maps chain ids to alignments.
-    // TODO rename
     let mut alignment_cache = [HashMap::new(), HashMap::new()];
 
     // These keep track of the alignments that would be best if we treated
@@ -1200,11 +1198,7 @@ fn rescue_read(
             alignments2.push(a2);
         }
     }
-    /*
-    TODO This should not be necessary because we later sort the pairs by score
-    alignments1.sort_by_key(|a| Reverse(a.score));
-    alignments2.sort_by_key(|a| Reverse(a.score));
-    */
+
     let mut pairs = vec![];
     for a1 in alignments1 {
         for a2 in &alignments2 {
