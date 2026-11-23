@@ -109,15 +109,20 @@ bases (50 by default) is re-aligned against the two sides of the reference
 surrounding the insertion point, within a band of `--dw` diagonals (20 by
 default). The re-alignment returns two alignments that bridge the insertion
 gap: one extends the alignment past the insertion point, the other starts
-earlier on the reference, at the second copy.
+earlier on the reference, at the second copy. This treats the insertion as
+a single extra copy of the reference next to it.
 
-An insertion half as long again as the duplicated unit can hold more than two
-copies, and since every jump of a tandem duplication is the same jump,
-strobealign measures the unit instead, lays it out once per copy and cuts the
-alignment against that tiled reference apart at the tile boundaries.
+An insertion can also hold several copies of the duplicated unit, as in an
+expansion of a variable number tandem repeat. Strobealign tries this first: it
+measures the unit by aligning the two ends of the insertion into the reference,
+estimates the number of copies, aligns the insertion against the unit repeated
+over the estimated number of copies and cuts the alignment at the unit
+boundaries. If there are fewer than two copies, if the unit is shorter than
+`--du` (20 by default), or if this fails, it falls back to a single copy.
 
 Strobealign only reports a duplication it found if it passes a threshold of
-`--dm` (0.5 by default) matches over the inserted bases. The alignment is then
+`--dm` (0.5 by default) matches over the inserted bases. A single copy must
+also cover at least `--dl` bases of the reference. The alignment is then
 split into one segment per copy, otherwise the insertion is kept as it is.
 
 The segments have no read overlap and no gap, so the breakpoints are exact on
