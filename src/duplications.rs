@@ -32,6 +32,7 @@ pub fn split_duplications(
             read,
             parameters.min_duplication_length,
             parameters.min_duplication_matches,
+            parameters.min_duplication_unit,
             parameters.duplication_band,
             details,
         );
@@ -59,6 +60,7 @@ pub fn reinterpret_insertions(
     read: &Read,
     min_length: usize,
     min_matches: f32,
+    min_unit: usize,
     band: usize,
     details: &mut AlignmentDetails,
 ) -> Vec<Alignment> {
@@ -91,6 +93,7 @@ pub fn reinterpret_insertions(
                 ref_pos,
                 min_length,
                 min_matches,
+                min_unit,
                 band,
                 details,
             )
@@ -179,6 +182,7 @@ fn find_duplication(
     ref_pos: usize,
     min_length: usize,
     min_matches: f32,
+    min_unit: usize,
     band: usize,
     details: &mut AlignmentDetails,
 ) -> Option<Duplication> {
@@ -196,8 +200,8 @@ fn find_duplication(
         &left_reference,
         &right_reference,
         ref_pos,
-        min_length,
         min_matches,
+        min_unit,
         band,
     ) {
         return Some(duplication);
@@ -253,26 +257,23 @@ fn find_single_copy(
     })
 }
 
+/// A unit shorter than `min_unit` is not split into copies, and the insertion falls through to
+/// the single copy split.
 fn find_multi_copy(
     aligner: &Aligner,
     insertion: &[u8],
     left_reference: &[u8],
     right_reference: &[u8],
     ref_pos: usize,
-    min_length: usize,
     min_matches: f32,
+    min_unit: usize,
     band: usize,
 ) -> Option<Duplication> {
-    // Not enough room for multiple copies
-    if 2 * insertion.len() < 3 * min_length {
-        return None;
-    }
-
     // Find approximate unit length (original copy size)
     let (backward, forward) =
         aligner.insertion_reach(insertion, left_reference, right_reference, band)?;
     let unit_len = forward + backward;
-    if unit_len < min_length {
+    if unit_len < min_unit {
         return None;
     }
 
@@ -340,15 +341,23 @@ fn find_multi_copy(
             cigar.pop_front();
             ref_skip = first_op.len;
         }
-        let (query_span, _) = query_ref_span(&cigar);
 
-        if !cigar.is_empty() {
-            inner.push(DuplicatedCopy {
-                contig_start: unit_start + ref_skip,
-                query_start,
-                cigar,
-            });
+        if cigar.is_empty() {
+            continue;
         }
+
+        // The multi copy split fails if an inner copy scores zero or less, or
+        // covers fewer read bases than the shortest unit.
+        let (query_span, _) = query_ref_span(&cigar);
+        if aligner.scores.score(&cigar) <= 0 || query_span < min_unit {
+            return None;
+        }
+
+        inner.push(DuplicatedCopy {
+            contig_start: unit_start + ref_skip,
+            query_start,
+            cigar,
+        });
 
         query_start += query_span;
     }
