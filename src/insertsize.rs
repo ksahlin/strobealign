@@ -1,5 +1,9 @@
 use crate::math::normal_pdf;
 
+// 20 corresponds to a value of log(normal_pdf(x, mu, sigma)) of more than 5 stddevs away (for most reasonable values of stddev)
+pub const IMPROPER_PAIR_PENALTY10: f32 = -10.0;
+pub const IMPROPER_PAIR_PENALTY20: f64 = -20.0;
+
 /// Estimator for a normal distribution, used for insert sizes.
 #[derive(Debug)]
 pub struct InsertSizeDistribution {

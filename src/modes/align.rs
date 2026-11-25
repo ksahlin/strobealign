@@ -22,7 +22,7 @@ use crate::details::{AlignmentDetails, ChainDetails, Details};
 use crate::duplications::split_duplications;
 use crate::hit::HitsDetails;
 use crate::index::StrobemerIndex;
-use crate::insertsize::InsertSizeDistribution;
+use crate::insertsize::{IMPROPER_PAIR_PENALTY10, IMPROPER_PAIR_PENALTY20, InsertSizeDistribution};
 use crate::io::record::SequenceRecord;
 use crate::io::sam::{
     MREVERSE, MUNMAP, PAIRED, PROPER_PAIR, READ1, READ2, REVERSE, SECONDARY, SUPPLEMENTARY,
@@ -1128,8 +1128,7 @@ fn extend_paired_seeds(
             a1.score as f64 + a2.score as f64 + insert_size_distribution.proper_pair_bonus2(x)
         } else {
             // Treat as two single-end reads
-            // 20 corresponds to a value of log(normal_pdf(x, mu, sigma)) of more than 5 stddevs away (for most reasonable values of stddev)
-            a1.score as f64 + a2.score as f64 - 20.0
+            a1.score as f64 + a2.score as f64 + IMPROPER_PAIR_PENALTY20
         };
 
         let aln_pair = ScoredAlignmentPair {
@@ -1141,9 +1140,8 @@ fn extend_paired_seeds(
     }
 
     // Finally, add highest scores of both mates as individually mapped
-    // 20 corresponds to  a value of log( normal_pdf(x, mu, sigma ) ) of more than 5 stddevs away (for most reasonable values of stddev)
     if let (Some(a1), Some(a2)) = (&a_indv_max[0], &a_indv_max[1]) {
-        let combined_score = a1.score as f64 + a2.score as f64 - 20.0;
+        let combined_score = a1.score as f64 + a2.score as f64 + IMPROPER_PAIR_PENALTY20;
         alignment_pairs.push(ScoredAlignmentPair {
             score: combined_score,
             alignment1: Some(a1.clone()),
@@ -1198,12 +1196,13 @@ fn rescue_read(
             if let Some(a2) = a2 {
                 let dist = a1.contig_start.abs_diff(a2.contig_start);
                 let mut score = (a1.score + a2.score) as f32;
-                if (a1.is_revcomp ^ a2.is_revcomp) && insert_size_distribution.is_proper4(dist) {
-                    score += insert_size_distribution.proper_pair_bonus_nomax(dist);
+                score += if (a1.is_revcomp ^ a2.is_revcomp)
+                    && insert_size_distribution.is_proper4(dist)
+                {
+                    insert_size_distribution.proper_pair_bonus_nomax(dist)
                 } else {
-                    // 10 corresponds to a value of log(normal_pdf(dist, mu, sigma)) of more than 4 stddevs away
-                    score -= 10.0;
-                }
+                    IMPROPER_PAIR_PENALTY10
+                };
                 pairs.push(ScoredAlignmentPair {
                     score: score as f64,
                     alignment1: Some(a1.clone()),
