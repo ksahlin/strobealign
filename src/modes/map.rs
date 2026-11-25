@@ -81,13 +81,7 @@ pub fn map_paired_end_read(
     let best_chain1 = chains1.first().cloned();
     let best_chain2 = chains2.first().cloned();
 
-    let chain_pairs = get_chain_pairs(
-        chains1,
-        chains2,
-        &refseq.starts,
-        insert_size_distribution.mu,
-        insert_size_distribution.sigma,
-    );
+    let chain_pairs = get_chain_pairs(chains1, chains2, &refseq.starts, insert_size_distribution);
 
     let mut records = vec![];
     match get_best_paired_mapping_location(
@@ -197,8 +191,7 @@ pub(super) fn get_chain_pairs(
     chains1: &mut [Chain],
     chains2: &mut [Chain],
     contig_starts: &ContigStarts,
-    mu: f32,
-    sigma: f32,
+    insert_size_distribution: &InsertSizeDistribution,
 ) -> Vec<ChainPair> {
     let mut chain_pairs = vec![];
     if chains1.is_empty() || chains2.is_empty() {
@@ -211,12 +204,24 @@ pub(super) fn get_chain_pairs(
     if !fwd1.is_empty() && !rev2.is_empty() {
         fwd1.sort_unstable_by_key(|chain| chain.projected_ref_start());
         rev2.sort_unstable_by_key(|chain| chain.projected_ref_start());
-        chain_pairs.extend(find_pairs(fwd1, rev2, contig_starts, mu, sigma, false));
+        chain_pairs.extend(find_pairs(
+            fwd1,
+            rev2,
+            contig_starts,
+            insert_size_distribution,
+            false,
+        ));
     }
     if !fwd2.is_empty() && !rev1.is_empty() {
         fwd2.sort_unstable_by_key(|chain| chain.projected_ref_start());
         rev1.sort_unstable_by_key(|chain| chain.projected_ref_start());
-        chain_pairs.extend(find_pairs(fwd2, rev1, contig_starts, mu, sigma, true));
+        chain_pairs.extend(find_pairs(
+            fwd2,
+            rev1,
+            contig_starts,
+            insert_size_distribution,
+            true,
+        ));
     }
 
     chain_pairs.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
@@ -249,12 +254,12 @@ fn find_pairs(
     fwd: &[Chain],
     rev: &[Chain],
     contig_starts: &ContigStarts,
-    mu: f32,
-    sigma: f32,
+    insert_size_distribution: &InsertSizeDistribution,
     swap_order: bool,
 ) -> Vec<ChainPair> {
     let mut out = Vec::new();
-    let max_dist = (mu + 10.0 * sigma).ceil() as usize; // distance cutoff from insert size distribution
+    let max_dist =
+        (insert_size_distribution.mu + 10.0 * insert_size_distribution.sigma).ceil() as usize; // distance cutoff from insert size distribution
     let mut rev_ptr = 0;
     let mut last_paired = None;
 
@@ -282,7 +287,14 @@ fn find_pairs(
             let x = f.ref_start.abs_diff(r.ref_start);
             let score = f.score as f64
                 + r.score as f64
-                + 0.001f64.max((normal_pdf(x as f32, mu, sigma) + 1.0).ln() as f64);
+                + 0.001f64.max(
+                    (normal_pdf(
+                        x as f32,
+                        insert_size_distribution.mu,
+                        insert_size_distribution.sigma,
+                    ) + 1.0)
+                        .ln() as f64,
+                );
 
             if best.is_none_or(|(_, highest_score)| score > highest_score) {
                 best = Some((i, score));

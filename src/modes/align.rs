@@ -995,8 +995,7 @@ fn extend_paired_seeds(
             max_tries,
             dropoff,
             k,
-            mu,
-            sigma,
+            insert_size_distribution,
             use_ssw,
         );
 
@@ -1014,8 +1013,7 @@ fn extend_paired_seeds(
             max_tries,
             dropoff,
             k,
-            mu,
-            sigma,
+            insert_size_distribution,
             use_ssw,
         );
         details.swap(0, 1);
@@ -1098,7 +1096,14 @@ fn extend_paired_seeds(
                 }
             } else {
                 let other_chain = chainsp[1 - i].clone().unwrap();
-                alignment = rescue_align(aligner, &other_chain, refseq, reads[i], mu, sigma, k);
+                alignment = rescue_align(
+                    aligner,
+                    &other_chain,
+                    refseq,
+                    reads[i],
+                    insert_size_distribution,
+                    k,
+                );
                 if alignment.is_some() {
                     details[i].mate_rescue += 1;
                     details[i].tried_alignment += 1;
@@ -1171,8 +1176,7 @@ fn rescue_read(
     max_tries: usize,
     dropoff: f32,
     k: usize,
-    mu: f32,
-    sigma: f32,
+    insert_size_distribution: &InsertSizeDistribution,
     use_ssw: bool,
 ) -> (Vec<ScoredAlignmentPair>, [AlignmentDetails; 2]) {
     let mut details = [AlignmentDetails::default(), AlignmentDetails::default()];
@@ -1191,7 +1195,7 @@ fn rescue_read(
             details[0].add_alignment(&alignment);
             alignments1.push(alignment);
 
-            let a2 = rescue_align(aligner, chain, refseq, read2, mu, sigma, k);
+            let a2 = rescue_align(aligner, chain, refseq, read2, insert_size_distribution, k);
             if a2.is_some() {
                 details[1].mate_rescue += 1;
             }
@@ -1205,8 +1209,16 @@ fn rescue_read(
             if let Some(a2) = a2 {
                 let dist = a1.contig_start.abs_diff(a2.contig_start);
                 let mut score = (a1.score + a2.score) as f32;
-                if (a1.is_revcomp ^ a2.is_revcomp) && (dist as f32) < mu + 4.0 * sigma {
-                    score += normal_pdf(dist as f32, mu, sigma).ln();
+                if (a1.is_revcomp ^ a2.is_revcomp)
+                    && (dist as f32)
+                        < insert_size_distribution.mu + 4.0 * insert_size_distribution.sigma
+                {
+                    score += normal_pdf(
+                        dist as f32,
+                        insert_size_distribution.mu,
+                        insert_size_distribution.sigma,
+                    )
+                    .ln();
                 } else {
                     // 10 corresponds to a value of log(normal_pdf(dist, mu, sigma)) of more than 4 stddevs away
                     score -= 10.0;
@@ -1236,8 +1248,7 @@ fn rescue_align(
     mate_chain: &Chain,
     refseq: &RefSequence,
     read: &Read,
-    mu: f32,
-    sigma: f32,
+    insert_size_distribution: &InsertSizeDistribution,
     k: usize,
 ) -> Option<Alignment> {
     let read_len = read.len();
@@ -1252,7 +1263,9 @@ fn rescue_align(
         let projected_start = contig_start.saturating_sub(mate_chain.query_start);
         (
             read.seq(),
-            projected_start.saturating_sub((mu + 5.0 * sigma) as usize),
+            projected_start.saturating_sub(
+                (insert_size_distribution.mu + 5.0 * insert_size_distribution.sigma) as usize,
+            ),
             projected_start + read_len / 2, // at most half read overlap
         )
     } else {
@@ -1260,7 +1273,8 @@ fn rescue_align(
         (
             read.rc(),                                  // mate is rc since fr orientation
             projected_end.saturating_sub(read_len / 2), // at most half read overlap
-            projected_end + (mu + 5.0 * sigma) as usize,
+            projected_end
+                + (insert_size_distribution.mu + 5.0 * insert_size_distribution.sigma) as usize,
         )
     };
 

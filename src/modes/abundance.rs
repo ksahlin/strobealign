@@ -47,13 +47,7 @@ pub fn abundances_paired_end_read(
     let best_chain1 = chains1.first().cloned();
     let best_chain2 = chains2.first().cloned();
 
-    let chain_pairs = get_chain_pairs(
-        chains1,
-        chains2,
-        &refseq.starts,
-        insert_size_distribution.mu,
-        insert_size_distribution.sigma,
-    );
+    let chain_pairs = get_chain_pairs(chains1, chains2, &refseq.starts, insert_size_distribution);
 
     match get_best_paired_mapping_location(
         &chain_pairs,
