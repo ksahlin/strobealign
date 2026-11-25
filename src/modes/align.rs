@@ -28,7 +28,6 @@ use crate::io::sam::{
     MREVERSE, MUNMAP, PAIRED, PROPER_PAIR, READ1, READ2, REVERSE, SECONDARY, SUPPLEMENTARY,
     SamRecord, UNMAP,
 };
-use crate::math::normal_pdf;
 use crate::mcsstrategy::McsStrategy;
 use crate::modes::mapping_quality;
 use crate::read::Read;
@@ -968,8 +967,6 @@ fn extend_paired_seeds(
     max_tries: usize,
     use_ssw: bool,
 ) -> (AlignedPairs, [AlignmentDetails; 2]) {
-    let mu = insert_size_distribution.mu;
-    let sigma = insert_size_distribution.sigma;
     let mut details = [AlignmentDetails::default(), AlignmentDetails::default()];
 
     if chains[0].is_empty() && chains[1].is_empty() {
@@ -1119,11 +1116,11 @@ fn extend_paired_seeds(
         let r1_r2 = a2.is_revcomp
             && !a1.is_revcomp
             && (a1.contig_start <= a2.contig_start)
-            && ((a2.contig_start - a1.contig_start) < (mu + 10.0 * sigma) as usize); // r1 ---> <---- r2
+            && insert_size_distribution.is_proper10usize(a2.contig_start - a1.contig_start); // r1 ---> <---- r2
         let r2_r1 = a1.is_revcomp
             && !a2.is_revcomp
             && (a2.contig_start <= a1.contig_start)
-            && ((a1.contig_start - a2.contig_start) < (mu + 10.0 * sigma) as usize); // r2 ---> <---- r1
+            && insert_size_distribution.is_proper10usize(a1.contig_start - a2.contig_start); // r2 ---> <---- r1
 
         let combined_score = if r1_r2 || r2_r1 {
             // Treat as a pair
@@ -1201,16 +1198,8 @@ fn rescue_read(
             if let Some(a2) = a2 {
                 let dist = a1.contig_start.abs_diff(a2.contig_start);
                 let mut score = (a1.score + a2.score) as f32;
-                if (a1.is_revcomp ^ a2.is_revcomp)
-                    && (dist as f32)
-                        < insert_size_distribution.mu + 4.0 * insert_size_distribution.sigma
-                {
-                    score += normal_pdf(
-                        dist as f32,
-                        insert_size_distribution.mu,
-                        insert_size_distribution.sigma,
-                    )
-                    .ln();
+                if (a1.is_revcomp ^ a2.is_revcomp) && insert_size_distribution.is_proper4(dist) {
+                    score += insert_size_distribution.proper_pair_bonus_nomax(dist);
                 } else {
                     // 10 corresponds to a value of log(normal_pdf(dist, mu, sigma)) of more than 4 stddevs away
                     score -= 10.0;
@@ -1255,9 +1244,7 @@ fn rescue_align(
         let projected_start = contig_start.saturating_sub(mate_chain.query_start);
         (
             read.seq(),
-            projected_start.saturating_sub(
-                (insert_size_distribution.mu + 5.0 * insert_size_distribution.sigma) as usize,
-            ),
+            projected_start.saturating_sub(insert_size_distribution.five_sigma() as usize),
             projected_start + read_len / 2, // at most half read overlap
         )
     } else {
@@ -1265,8 +1252,7 @@ fn rescue_align(
         (
             read.rc(),                                  // mate is rc since fr orientation
             projected_end.saturating_sub(read_len / 2), // at most half read overlap
-            projected_end
-                + (insert_size_distribution.mu + 5.0 * insert_size_distribution.sigma) as usize,
+            projected_end + insert_size_distribution.five_sigma() as usize,
         )
     };
 
@@ -1343,9 +1329,7 @@ fn is_proper_pair(
     let r1_r2 = !a1.is_revcomp && a2.is_revcomp && dist >= 0; // r1 ---> <---- r2
     let r2_r1 = !a2.is_revcomp && a1.is_revcomp && dist <= 0; // r2 ---> <---- r1
     let rel_orientation_good = r1_r2 || r2_r1;
-    let insert_good = dist.unsigned_abs()
-        <= (insert_size_distribution.mu + insert_size_distribution.sigma * 6.0) as usize;
-
+    let insert_good = insert_size_distribution.is_proper6(dist.unsigned_abs());
     if same_reference && insert_good && rel_orientation_good {
         PairStatus::Proper
     } else {
@@ -1368,14 +1352,11 @@ fn is_proper_chain_pair(
     // r1 ---> <---- r2
     let r1_r2 = chain2.is_revcomp
         && (r1_ref_start <= r2_ref_start)
-        && ((r2_ref_start - r1_ref_start) as f32)
-            < insert_size_distribution.mu + 10.0 * insert_size_distribution.sigma;
-
+        && insert_size_distribution.is_proper10(r2_ref_start - r1_ref_start);
     // r2 ---> <---- r1
     let r2_r1 = chain1.is_revcomp
         && (r2_ref_start <= r1_ref_start)
-        && ((r1_ref_start - r2_ref_start) as f32)
-            < insert_size_distribution.mu + 10.0 * insert_size_distribution.sigma;
+        && insert_size_distribution.is_proper10(r1_ref_start - r2_ref_start);
 
     r1_r2 || r2_r1
 }

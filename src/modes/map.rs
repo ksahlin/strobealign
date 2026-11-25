@@ -257,8 +257,6 @@ fn find_pairs(
     swap_order: bool,
 ) -> Vec<ChainPair> {
     let mut out = Vec::new();
-    let max_dist =
-        (insert_size_distribution.mu + 10.0 * insert_size_distribution.sigma).ceil() as usize; // distance cutoff from insert size distribution
     let mut rev_ptr = 0;
     let mut last_paired = None;
 
@@ -278,7 +276,8 @@ fn find_pairs(
         let mut i = rev_ptr;
         while i < rev.len()
             && f_contig_range.contains(&rev[i].projected_ref_start())
-            && (rev[i].projected_ref_start() - f.projected_ref_start()) <= max_dist
+            && insert_size_distribution
+                .is_proper10le(rev[i].projected_ref_start() - f.projected_ref_start())
         {
             let r = &rev[i];
             let insert_size = f.ref_start.abs_diff(r.ref_start);
