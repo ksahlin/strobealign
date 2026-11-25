@@ -186,8 +186,14 @@ impl AlignmentDetails {
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum PairStatus {
-    Proper,
+    Proper { insert_size: usize },
     NotProper,
+}
+
+impl PairStatus {
+    pub fn is_proper(&self) -> bool {
+        *self != Self::NotProper
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -396,7 +402,7 @@ impl SamOutput {
         for i in 0..2 {
             // Flags
             sam_records[i].flags |= PAIRED;
-            if pair_status == PairStatus::Proper {
+            if pair_status.is_proper() {
                 sam_records[i].flags |= PROPER_PAIR;
             }
             if let Some(mate) = alignments[1 - i] {
@@ -862,12 +868,11 @@ pub fn align_paired_end_read(
         // Then the mapping quality is computed based on the chains.
         AlignedPairs::Proper((alignment1, alignment2)) => {
             let pair_status = is_proper_pair(&alignment1, &alignment2, insert_size_distribution);
-            if pair_status == PairStatus::Proper
+            if let PairStatus::Proper { insert_size } = pair_status
                 && insert_size_distribution.sample_size < 400
                 && alignment1.edit_distance + alignment2.edit_distance < 3
             {
-                insert_size_distribution
-                    .update(alignment1.contig_start.abs_diff(alignment2.contig_start));
+                insert_size_distribution.update(insert_size);
             }
 
             let mapq1 = mapping_quality(&chains_pair[0]);
@@ -1330,7 +1335,9 @@ fn is_proper_pair(
     let rel_orientation_good = r1_r2 || r2_r1;
     let insert_good = insert_size_distribution.is_proper6(dist.unsigned_abs());
     if same_reference && insert_good && rel_orientation_good {
-        PairStatus::Proper
+        PairStatus::Proper {
+            insert_size: dist.unsigned_abs(),
+        }
     } else {
         PairStatus::NotProper
     }
@@ -1797,7 +1804,7 @@ mod tests {
         let isd = InsertSizeDistribution::from_mu_and_sigma(300., 50.);
         let a1 = make_alignment(100, 40, false);
         let a2 = make_alignment(350, 40, true);
-        assert_eq!(is_proper_pair(&a1, &a2, &isd), PairStatus::Proper);
+        assert!(is_proper_pair(&a1, &a2, &isd).is_proper());
     }
 
     #[test]
@@ -1805,7 +1812,7 @@ mod tests {
         let isd = InsertSizeDistribution::from_mu_and_sigma(300., 50.);
         let a1 = make_alignment(350, 40, true);
         let a2 = make_alignment(100, 40, false);
-        assert_eq!(is_proper_pair(&a1, &a2, &isd), PairStatus::Proper);
+        assert!(is_proper_pair(&a1, &a2, &isd).is_proper());
     }
 
     #[test]
@@ -1813,7 +1820,7 @@ mod tests {
         let isd = InsertSizeDistribution::from_mu_and_sigma(300., 50.);
         let a1 = make_alignment(100, 40, false);
         let a2 = make_alignment(350, 40, false);
-        assert_eq!(is_proper_pair(&a1, &a2, &isd), PairStatus::NotProper);
+        assert!(!is_proper_pair(&a1, &a2, &isd).is_proper());
     }
 
     #[test]
@@ -1821,6 +1828,6 @@ mod tests {
         let isd = InsertSizeDistribution::from_mu_and_sigma(300., 50.);
         let a1 = make_alignment(100, 40, false);
         let a2 = make_alignment(10_000, 40, true);
-        assert_eq!(is_proper_pair(&a1, &a2, &isd), PairStatus::NotProper);
+        assert!(!is_proper_pair(&a1, &a2, &isd).is_proper());
     }
 }
