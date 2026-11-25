@@ -2,7 +2,6 @@ use crate::chain::Chain;
 use crate::insertsize::InsertSizeDistribution;
 use crate::io::paf::PafRecord;
 use crate::io::record::{End, SequenceRecord};
-use crate::math::normal_pdf;
 use crate::modes::mapping_quality;
 use crate::refseq::{ContigPosition, ContigStarts, RefSequence};
 
@@ -282,19 +281,10 @@ fn find_pairs(
             && (rev[i].projected_ref_start() - f.projected_ref_start()) <= max_dist
         {
             let r = &rev[i];
-            // The pairing score gets a bonus based on the reference distance of the two chosen chains
-            // paired and from our current knowledge of the reference distance distribution
-            let x = f.ref_start.abs_diff(r.ref_start);
+            let insert_size = f.ref_start.abs_diff(r.ref_start);
             let score = f.score as f64
                 + r.score as f64
-                + 0.001f64.max(
-                    (normal_pdf(
-                        x as f32,
-                        insert_size_distribution.mu,
-                        insert_size_distribution.sigma,
-                    ) + 1.0)
-                        .ln() as f64,
-                );
+                + insert_size_distribution.proper_pair_bonus(insert_size);
 
             if best.is_none_or(|(_, highest_score)| score > highest_score) {
                 best = Some((i, score));

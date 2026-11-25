@@ -1,3 +1,5 @@
+use crate::math::normal_pdf;
+
 /// Estimator for a normal distribution, used for insert sizes.
 #[derive(Debug)]
 pub struct InsertSizeDistribution {
@@ -46,5 +48,13 @@ impl InsertSizeDistribution {
 
         debug_assert!(self.mu >= 0.0);
         debug_assert!(self.sse >= 0.0);
+    }
+
+    pub fn proper_pair_bonus(&self, insert_size: usize) -> f64 {
+        0.001f64.max((normal_pdf(insert_size as f32, self.mu, self.sigma) + 1.0).ln() as f64)
+    }
+
+    pub fn proper_pair_bonus2(&self, insert_size: usize) -> f64 {
+        (-20.0f64 + 0.001).max(normal_pdf(insert_size as f32, self.mu, self.sigma).ln() as f64)
     }
 }

@@ -1134,9 +1134,7 @@ fn extend_paired_seeds(
         let combined_score = if r1_r2 || r2_r1 {
             // Treat as a pair
             let x = a1.contig_start.abs_diff(a2.contig_start);
-            a1.score as f64
-                + a2.score as f64
-                + (-20.0f64 + 0.001).max(normal_pdf(x as f32, mu, sigma).ln() as f64)
+            a1.score as f64 + a2.score as f64 + insert_size_distribution.proper_pair_bonus2(x)
         } else {
             // Treat as two single-end reads
             // 20 corresponds to a value of log(normal_pdf(x, mu, sigma)) of more than 5 stddevs away (for most reasonable values of stddev)
