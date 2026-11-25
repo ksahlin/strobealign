@@ -862,12 +862,7 @@ pub fn align_paired_end_read(
         // Typical case: both reads map uniquely and form a proper pair.
         // Then the mapping quality is computed based on the chains.
         AlignedPairs::Proper((alignment1, alignment2)) => {
-            let pair_status = is_proper_pair(
-                &alignment1,
-                &alignment2,
-                insert_size_distribution.mu,
-                insert_size_distribution.sigma,
-            );
+            let pair_status = is_proper_pair(&alignment1, &alignment2, insert_size_distribution);
             if pair_status == PairStatus::Proper
                 && insert_size_distribution.sample_size < 400
                 && alignment1.edit_distance + alignment2.edit_distance < 3
@@ -917,8 +912,7 @@ pub fn align_paired_end_read(
                     && is_proper_pair_opt(
                         alignment_pairs[0].alignment1.as_ref(),
                         alignment_pairs[0].alignment2.as_ref(),
-                        insert_size_distribution.mu,
-                        insert_size_distribution.sigma,
+                        insert_size_distribution,
                     ) == PairStatus::NotProper
                 {
                     [
@@ -940,8 +934,7 @@ pub fn align_paired_end_read(
                 mapping_parameters.secondary_threshold as f64,
                 r1,
                 r2,
-                insert_size_distribution.mu,
-                insert_size_distribution.sigma,
+                insert_size_distribution,
                 &details,
                 mapqs,
             ));
@@ -1030,7 +1023,7 @@ fn extend_paired_seeds(
     // Deal with the typical case that both reads map uniquely and form a proper pair
     if top_dropoff(&chains[0]) < dropoff
         && top_dropoff(&chains[1]) < dropoff
-        && is_proper_chain_pair(&chains[0][0], &chains[1][0], mu, sigma)
+        && is_proper_chain_pair(&chains[0][0], &chains[1][0], insert_size_distribution)
     {
         let mut ch_max1 = chains[0][0].clone();
         let mut ch_max2 = chains[1][0].clone();
@@ -1066,7 +1059,8 @@ fn extend_paired_seeds(
     }
 
     // Turn pairs of high-scoring chains into pairs of alignments
-    let chain_pairs = get_best_scoring_chain_pairs(&chains[0], &chains[1], mu, sigma);
+    let chain_pairs =
+        get_best_scoring_chain_pairs(&chains[0], &chains[1], insert_size_distribution);
     let mut alignment_pairs = vec![];
     let max_score = chain_pairs[0].score;
     for chain_pair in chain_pairs {
@@ -1327,26 +1321,30 @@ fn has_shared_substring(read_seq: &[u8], ref_seq: &[u8], k: usize) -> bool {
 fn is_proper_pair_opt(
     alignment1: Option<&Alignment>,
     alignment2: Option<&Alignment>,
-    mu: f32,
-    sigma: f32,
+    insert_size_distribution: &InsertSizeDistribution,
 ) -> PairStatus {
     match (alignment1, alignment2) {
         (None, None) => PairStatus::NotProper,
         (Some(_), None) => PairStatus::NotProper,
         (None, Some(_)) => PairStatus::NotProper,
-        (Some(a1), Some(a2)) => is_proper_pair(a1, a2, mu, sigma),
+        (Some(a1), Some(a2)) => is_proper_pair(a1, a2, insert_size_distribution),
     }
 }
 
 /// Return true if the two alignments form a proper pair:
 /// on the same contig, in opposite orientations, within the expected insert size.
-fn is_proper_pair(a1: &Alignment, a2: &Alignment, mu: f32, sigma: f32) -> PairStatus {
+fn is_proper_pair(
+    a1: &Alignment,
+    a2: &Alignment,
+    insert_size_distribution: &InsertSizeDistribution,
+) -> PairStatus {
     let dist = a2.contig_start as isize - a1.contig_start as isize;
     let same_reference = a1.contig_id == a2.contig_id;
     let r1_r2 = !a1.is_revcomp && a2.is_revcomp && dist >= 0; // r1 ---> <---- r2
     let r2_r1 = !a2.is_revcomp && a1.is_revcomp && dist <= 0; // r2 ---> <---- r1
     let rel_orientation_good = r1_r2 || r2_r1;
-    let insert_good = dist.unsigned_abs() <= (mu + sigma * 6.0) as usize;
+    let insert_good = dist.unsigned_abs()
+        <= (insert_size_distribution.mu + insert_size_distribution.sigma * 6.0) as usize;
 
     if same_reference && insert_good && rel_orientation_good {
         PairStatus::Proper
@@ -1355,7 +1353,11 @@ fn is_proper_pair(a1: &Alignment, a2: &Alignment, mu: f32, sigma: f32) -> PairSt
     }
 }
 
-fn is_proper_chain_pair(chain1: &Chain, chain2: &Chain, mu: f32, sigma: f32) -> bool {
+fn is_proper_chain_pair(
+    chain1: &Chain,
+    chain2: &Chain,
+    insert_size_distribution: &InsertSizeDistribution,
+) -> bool {
     if chain1.ref_contig_start != chain2.ref_contig_start || chain1.is_revcomp == chain2.is_revcomp
     {
         return false;
@@ -1366,12 +1368,14 @@ fn is_proper_chain_pair(chain1: &Chain, chain2: &Chain, mu: f32, sigma: f32) -> 
     // r1 ---> <---- r2
     let r1_r2 = chain2.is_revcomp
         && (r1_ref_start <= r2_ref_start)
-        && ((r2_ref_start - r1_ref_start) as f32) < mu + 10.0 * sigma;
+        && ((r2_ref_start - r1_ref_start) as f32)
+            < insert_size_distribution.mu + 10.0 * insert_size_distribution.sigma;
 
     // r2 ---> <---- r1
     let r2_r1 = chain1.is_revcomp
         && (r2_ref_start <= r1_ref_start)
-        && ((r1_ref_start - r2_ref_start) as f32) < mu + 10.0 * sigma;
+        && ((r1_ref_start - r2_ref_start) as f32)
+            < insert_size_distribution.mu + 10.0 * insert_size_distribution.sigma;
 
     r1_r2 || r2_r1
 }
@@ -1382,8 +1386,7 @@ fn is_proper_chain_pair(chain1: &Chain, chain2: &Chain, mu: f32, sigma: f32) -> 
 fn get_best_scoring_chain_pairs(
     chains1: &[Chain],
     chains2: &[Chain],
-    mu: f32,
-    sigma: f32,
+    insert_size_distribution: &InsertSizeDistribution,
 ) -> Vec<ChainPair> {
     let mut chain_pairs = vec![];
     if chains1.is_empty() && chains2.is_empty() {
@@ -1400,7 +1403,7 @@ fn get_best_scoring_chain_pairs(
             if joint_matches < best_joint_matches / 2 {
                 break;
             }
-            if is_proper_chain_pair(chain1, chain2, mu, sigma) {
+            if is_proper_chain_pair(chain1, chain2, insert_size_distribution) {
                 chain_pairs.push(ChainPair {
                     score: chain1.score + chain2.score,
                     chain1: Some(chain1.clone()),
@@ -1525,8 +1528,7 @@ fn aligned_pairs_to_sam(
     secondary_threshold: f64,
     record1: &SequenceRecord,
     record2: &SequenceRecord,
-    mu: f32,
-    sigma: f32,
+    insert_size_distribution: &InsertSizeDistribution,
     details: &[Details; 2],
     mapqs: [u8; 2],
 ) -> Vec<SamRecord> {
@@ -1542,7 +1544,11 @@ fn aligned_pairs_to_sam(
         let alignment1 = &best_aln_pair.alignment1;
         let alignment2 = &best_aln_pair.alignment2;
 
-        let pair_status = is_proper_pair_opt(alignment1.as_ref(), alignment2.as_ref(), mu, sigma);
+        let pair_status = is_proper_pair_opt(
+            alignment1.as_ref(),
+            alignment2.as_ref(),
+            insert_size_distribution,
+        );
         records.extend(sam_output.make_paired_records(
             [alignment1.as_ref(), alignment2.as_ref()],
             refseq,
@@ -1565,8 +1571,11 @@ fn aligned_pairs_to_sam(
             let alignment2 = &aln_pair.alignment2;
             let s_score = aln_pair.score;
             if s_max - s_score <= max_drop {
-                let pair_status =
-                    is_proper_pair_opt(alignment1.as_ref(), alignment2.as_ref(), mu, sigma);
+                let pair_status = is_proper_pair_opt(
+                    alignment1.as_ref(),
+                    alignment2.as_ref(),
+                    insert_size_distribution,
+                );
                 let effective_mapqs = if alignment_status == AlignmentStatus::Primary {
                     mapqs
                 } else {
@@ -1805,37 +1814,33 @@ mod tests {
 
     #[test]
     fn is_proper_pair_within_distance() {
-        let mu = 300.0_f32;
-        let sigma = 50.0_f32;
+        let isd = InsertSizeDistribution::from_mu_and_sigma(300., 50.);
         let a1 = make_alignment(100, 40, false);
         let a2 = make_alignment(350, 40, true);
-        assert_eq!(is_proper_pair(&a1, &a2, mu, sigma), PairStatus::Proper);
+        assert_eq!(is_proper_pair(&a1, &a2, &isd), PairStatus::Proper);
     }
 
     #[test]
     fn is_proper_pair_rev_within_distance() {
-        let mu = 300.0_f32;
-        let sigma = 50.0_f32;
+        let isd = InsertSizeDistribution::from_mu_and_sigma(300., 50.);
         let a1 = make_alignment(350, 40, true);
         let a2 = make_alignment(100, 40, false);
-        assert_eq!(is_proper_pair(&a1, &a2, mu, sigma), PairStatus::Proper);
+        assert_eq!(is_proper_pair(&a1, &a2, &isd), PairStatus::Proper);
     }
 
     #[test]
     fn is_proper_pair_incompatible() {
-        let mu = 300.0_f32;
-        let sigma = 50.0_f32;
+        let isd = InsertSizeDistribution::from_mu_and_sigma(300., 50.);
         let a1 = make_alignment(100, 40, false);
         let a2 = make_alignment(350, 40, false);
-        assert_eq!(is_proper_pair(&a1, &a2, mu, sigma), PairStatus::NotProper);
+        assert_eq!(is_proper_pair(&a1, &a2, &isd), PairStatus::NotProper);
     }
 
     #[test]
     fn is_proper_pair_too_far() {
-        let mu = 300.0_f32;
-        let sigma = 50.0_f32;
+        let isd = InsertSizeDistribution::from_mu_and_sigma(300., 50.);
         let a1 = make_alignment(100, 40, false);
         let a2 = make_alignment(10_000, 40, true);
-        assert_eq!(is_proper_pair(&a1, &a2, mu, sigma), PairStatus::NotProper);
+        assert_eq!(is_proper_pair(&a1, &a2, &isd), PairStatus::NotProper);
     }
 }

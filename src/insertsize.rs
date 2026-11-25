@@ -50,6 +50,16 @@ impl InsertSizeDistribution {
         debug_assert!(self.sse >= 0.0);
     }
 
+    pub fn from_mu_and_sigma(mu: f32, sigma: f32) -> Self {
+        InsertSizeDistribution {
+            mu,
+            sigma,
+            sample_size: 2,
+            variance: sigma * sigma,
+            sse: sigma * sigma,
+        }
+    }
+
     pub fn proper_pair_bonus(&self, insert_size: usize) -> f64 {
         0.001f64.max((normal_pdf(insert_size as f32, self.mu, self.sigma) + 1.0).ln() as f64)
     }
