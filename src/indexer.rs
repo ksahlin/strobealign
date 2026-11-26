@@ -6,6 +6,7 @@ use crate::seeding::{RandstrobeIterator, SeedingParameters, SyncmerIterator, Syn
 
 use std::fmt::{Display, Formatter};
 use std::mem::MaybeUninit;
+use std::ops::Range;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -226,19 +227,7 @@ fn make_randstrobes_parallel(
         }
     }
 
-    // Segments as (contig index, start, end), with start and end relative to
-    // the contig. Randstrobes are generated for each segment independently.
-    let mut segments = vec![];
-    for j in 0..refseq.names.len() {
-        let contig_len = refseq.contig(j).len();
-        for start in (0..contig_len).step_by(segment_length) {
-            segments.push((j, start, (start + segment_length).min(contig_len)));
-        }
-    }
-    // The second strobe of a randstrobe is at most max_dist nucleotides
-    // downstream of the first. To get the same randstrobes as for the full
-    // contig, the sequence of a segment needs to extend this far beyond its end.
-    let overhang = parameters.randstrobe.max_dist as usize + parameters.syncmer.k;
+    let segments = contig_segments(refseq, parameters, segment_length);
     let segment_index = AtomicUsize::new(0);
     // If we did not allocate a large enough randstrobes vector,
     // additional randstrobes are stored here.
@@ -256,17 +245,14 @@ fn make_randstrobes_parallel(
                 let mut i = 0;
                 let mut is_overflowing = false;
                 // Get a segment to work on
-                while let Some(&(j, segment_start, segment_end)) =
-                    segments.get(segment_index.fetch_add(1, Ordering::SeqCst))
+                while let Some(segment) = segments.get(segment_index.fetch_add(1, Ordering::SeqCst))
                 {
-                    let start = refseq.contig_start(j) + segment_start;
-                    let segment_len = segment_end - segment_start;
-                    let seq_len =
-                        (segment_end + overhang).min(refseq.contig(j).len()) - segment_start;
-                    let seq = &PackedSeqSlice::new(refseq.sequence(), start, seq_len);
+                    let start = segment.range.start;
+                    let seq =
+                        &PackedSeqSlice::new(refseq.sequence(), start, segment.read_end - start);
 
                     let mut iter = make_randstrobe_iter(seq, parameters)
-                        .take_while(|randstrobe| randstrobe.strobe1_pos < segment_len);
+                        .take_while(|randstrobe| randstrobe.strobe1_pos < segment.range.len());
                     if !is_overflowing {
                         for randstrobe in iter.by_ref() {
                             let pos = randstrobe.strobe1_pos + start;
@@ -331,6 +317,44 @@ fn make_randstrobes_parallel(
     }
 
     randstrobes
+}
+
+/// A segment of a contig. Randstrobes are generated for each segment
+/// independently.
+struct Segment {
+    /// The part of the concatenated reference that the segment covers.
+    /// Randstrobes belong to this segment if their first strobe starts in this
+    /// segment.
+    range: Range<usize>,
+    /// The end position for the part of the sequence needed to generate the
+    /// randstrobes for the segment.
+    read_end: usize,
+}
+
+/// Split all contigs into segments of at most `segment_length` nucleotides
+fn contig_segments(
+    refseq: &RefSequence,
+    parameters: &SeedingParameters,
+    segment_length: usize,
+) -> Vec<Segment> {
+    // The second strobe of a randstrobe is at most max_dist nucleotides
+    // downstream of the first. To get the same randstrobes as for the full
+    // contig, the sequence of a segment needs to extend this far beyond its end.
+    let overhang = parameters.randstrobe.max_dist as usize + parameters.syncmer.k;
+    let mut segments = vec![];
+    for j in 0..refseq.names.len() {
+        let contig_start = refseq.contig_start(j);
+        let contig_len = refseq.contig(j).len();
+        for start in (0..contig_len).step_by(segment_length) {
+            let end = (start + segment_length).min(contig_len);
+            segments.push(Segment {
+                range: contig_start + start..contig_start + end,
+                read_end: contig_start + (end + overhang).min(contig_len),
+            });
+        }
+    }
+
+    segments
 }
 
 fn make_randstrobe_iter<S: SeqAccess>(
