@@ -732,25 +732,16 @@ pub fn extend_seed_in_interval(
     let projected_start = contig_start.saturating_sub(chain_start);
     let projected_end = min(contig_end + (query.len() - chain_end), contig.len());
 
-    // TODO ugly
-    let mut info = AlignmentInfo {
-        cigar: Default::default(),
-        edit_distance: 0,
-        ref_start: 0,
-        ref_end: 0,
-        query_start: 0,
-        query_end: 0,
-        score: 0,
-    };
-    let mut result_start = 0;
-    let mut gapped = true;
-    if projected_start + query.len() == projected_end {
+    let try_hamming = || -> Option<AlignmentInfo> {
+        if projected_start + query.len() != projected_end {
+            return None;
+        }
+
         let segment = contig.decode(projected_start, projected_end);
         if let Some(hamming_dist) = hamming_distance(query, &segment)
             && (hamming_dist as f32 / query.len() as f32) < 0.05
         {
-            // ungapped worked fine, no need to do gapped alignment
-            info = hamming_align(
+            let info = hamming_align(
                 query,
                 &segment,
                 aligner.scores.match_,
@@ -758,51 +749,60 @@ pub fn extend_seed_in_interval(
                 aligner.scores.end_bonus,
             )
             .expect("hamming_dist was successful, this should be as well");
-            result_start = projected_start + info.ref_start;
-            gapped = false;
+
+            Some(info)
+        } else {
+            None
         }
-    }
+    };
+
     let mut collisions = 0;
     let mut n_anchors = 0;
-    if gapped {
-        let padding = read.len() / 10;
-        if use_ssw {
-            let decode_start = projected_start.saturating_sub(padding);
-            let decode_end = min(projected_end + padding, contig.len());
-            let segment = contig.decode(decode_start, decode_end);
-            info = aligner.align(query, &segment)?;
-            result_start = decode_start + info.ref_start;
-        } else {
-            // Decode the reference region needed by the piecewise aligner.
-            // Use a generous range so all anchor-relative slices stay in bounds.
-            let decode_start = contig_start.saturating_sub(query.len() + padding);
-            let decode_end = (contig_end + query.len() + padding).min(contig.len());
-            let segment = contig.decode(decode_start, decode_end);
-            let adjusted_anchors: Vec<Anchor> = chain
-                .anchors
-                .iter()
-                .filter_map(|a| {
-                    let ref_start = a.ref_start() - decode_start - refseq.starts.0[contig_id];
-                    // Remove anchors outside the interval
-                    let query_start = a.query_start().checked_sub(start)?;
-                    if query_start + k > query.len() {
-                        return None;
-                    }
-                    // Skip anchors resulting from hash collisions
-                    if query[query_start..query_start + k] == segment[ref_start..ref_start + k] {
-                        Some(Anchor::new(ref_start, query_start))
-                    } else {
-                        collisions += 1;
 
-                        None
-                    }
-                })
-                .collect();
-            n_anchors = adjusted_anchors.len();
-            info = aligner.align_piecewise(query, &segment, &adjusted_anchors, padding)?;
-            result_start = info.ref_start + decode_start;
-        }
-    }
+    let (result_start, mut info, gapped) = if let Some(info) = try_hamming() {
+        // ungapped worked fine, no need to do gapped alignment
+        (projected_start + info.ref_start, info, false)
+    } else if use_ssw {
+        let padding = read.len() / 10;
+        let decode_start = projected_start.saturating_sub(padding);
+        let decode_end = min(projected_end + padding, contig.len());
+        let segment = contig.decode(decode_start, decode_end);
+        let info = aligner.align(query, &segment)?;
+
+        (decode_start + info.ref_start, info, true)
+    } else {
+        // Decode the reference region needed by the piecewise aligner.
+        // Use a generous range so all anchor-relative slices stay in bounds.
+        let padding = read.len() / 10;
+        let decode_start = contig_start.saturating_sub(query.len() + padding);
+        let decode_end = (contig_end + query.len() + padding).min(contig.len());
+        let segment = contig.decode(decode_start, decode_end);
+        let adjusted_anchors: Vec<Anchor> = chain
+            .anchors
+            .iter()
+            .filter_map(|a| {
+                let ref_start = a.ref_start() - decode_start - refseq.starts.0[contig_id];
+                // Remove anchors outside the interval
+                let query_start = a.query_start().checked_sub(start)?;
+                if query_start + k > query.len() {
+                    return None;
+                }
+                // Skip anchors resulting from hash collisions
+                if query[query_start..query_start + k] == segment[ref_start..ref_start + k] {
+                    Some(Anchor::new(ref_start, query_start))
+                } else {
+                    collisions += 1;
+
+                    None
+                }
+            })
+            .collect();
+        n_anchors = adjusted_anchors.len();
+        let info = aligner.align_piecewise(query, &segment, &adjusted_anchors, padding)?;
+
+        (decode_start + info.ref_start, info, true)
+    };
+
     Some(Alignment {
         cigar: mem::take(&mut info.cigar),
         edit_distance: info.edit_distance,
