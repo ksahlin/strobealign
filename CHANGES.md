@@ -22,6 +22,9 @@
   part of the read that does not fit the primary alignment (options `--sm`,
   `--ss`, `--so` and `--vs`, see the README). Chains below the `--vp`
   threshold are kept for the supplementary search only.
+* #694: Duplication detection also finds insertions with several copies of the
+  duplicated unit and reports one record per copy, for a unit of at least `--du`
+  bases (20 by default). The default `--dm` is now 0.5.
 
 ## v0.20.0 (2026-11-06)
 
