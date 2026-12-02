@@ -1,6 +1,21 @@
 #!/bin/bash
 set -euo pipefail
 
+# Options:
+# -a: Run "all" tests (that is, include baseline comparisons)
+all=0
+while getopts "a" opt; do
+  case "${opt}" in
+    a)
+      all=1
+      ;;
+    \?)
+      exit 1
+      ;;
+  esac
+done
+
+
 if [[ $OSTYPE = linux-gnu ]]; then
     color="--color=always"
 else
@@ -22,6 +37,7 @@ function diff() {
       return 1
     fi
 }
+
 
 trap 'echo -e "\e[1;31mFailure\e[0m"' ERR
 
@@ -105,5 +121,12 @@ rm no-secondary.sam with-secondary.sam with-secondary-only-primary.sam repeated-
 strobealign -C --no-PG --rg-id=1 --rg=SM:sample --rg=LB:library tests/phix.fasta tests/phix.tags.fastq > with-tags.sam
 diff tests/phix.tags.sam with-tags.sam
 rm with-tags.sam
+
+if [[ $all == 1 ]]; then
+  tests/compare-baseline.sh -s
+  tests/compare-baseline.sh
+  tests/compare-baseline.sh -m -s
+  tests/compare-baseline.sh -m
+fi
 
 echo -e "\e[32mSuccess\e[0m"
