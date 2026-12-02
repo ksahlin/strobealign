@@ -25,7 +25,7 @@ pub struct RefRandstrobe {
     /// [`RandstrobeParameters::main_hash_mask`] is the mask for strobe1 hash which includes the orientation bit  
     /// [`REF_RANDSTROBE_HASH_MASK`] is the mask for strobe1 and strobe2 hashes (including their orientations)  
     /// The [`STROBE2_OFFSET_BITS`] constant specifies the number of bits reserved for the offset  
-    hash_offset: u64,
+    hash_offset: HashOffset,
     ref_start: u64,
 }
 
@@ -38,7 +38,7 @@ pub const STROBE2_OFFSET_MASK: u64 = !REF_RANDSTROBE_HASH_MASK;
 
 impl RefRandstrobe {
     pub fn new(hash: RandstrobeHash, ref_start: usize, offset: u8) -> Self {
-        let hash_offset = (hash & REF_RANDSTROBE_HASH_MASK) | (offset as u64);
+        let hash_offset = HashOffset::new(hash, offset);
         RefRandstrobe {
             hash_offset,
             ref_start: ref_start as u64,
@@ -47,13 +47,13 @@ impl RefRandstrobe {
 
     pub fn sentinel() -> Self {
         RefRandstrobe {
-            hash_offset: u64::MAX,
+            hash_offset: HashOffset::SENTINEL,
             ref_start: u64::MAX,
         }
     }
 
     pub fn hash(&self) -> RandstrobeHash {
-        self.hash_offset & REF_RANDSTROBE_HASH_MASK
+        self.hash_offset.hash()
     }
 
     pub fn ref_start(&self) -> usize {
@@ -61,7 +61,26 @@ impl RefRandstrobe {
     }
 
     pub fn strobe2_offset(&self) -> usize {
-        (self.hash_offset & STROBE2_OFFSET_MASK) as usize
+        self.hash_offset.strobe2_offset()
+    }
+}
+
+#[derive(Debug, PartialEq, Eq, PartialOrd, Ord, Default, Clone)]
+struct HashOffset(u64);
+
+impl HashOffset {
+    pub const SENTINEL: Self = HashOffset(u64::MAX);
+
+    pub fn new(hash: u64, offset: u8) -> Self {
+        Self((hash & REF_RANDSTROBE_HASH_MASK) | (offset as u64))
+    }
+
+    pub fn hash(&self) -> u64 {
+        self.0 & REF_RANDSTROBE_HASH_MASK
+    }
+
+    pub fn strobe2_offset(&self) -> usize {
+        (self.0 & STROBE2_OFFSET_MASK) as usize
     }
 }
 
@@ -75,7 +94,10 @@ pub struct StrobemerIndex {
     /// this (see StrobemerIndex::is_too_frequent())
     filter_cutoff: usize,
 
-    /// The randstrobes vector contains all randstrobes sorted by hash.
+    /// This and the following vector contain all randstrobes sorted by hash.
+    hash_offsets: Vec<HashOffset>,
+    ref_starts: Vec<u64>,
+
     /// The bucket_starts vector points to entries in the
     /// randstrobes vector. `bucket_starts[x]` is the index of the
     /// first entry in randstrobes whose top *bits* bits of its hash value are
@@ -83,8 +105,8 @@ pub struct StrobemerIndex {
     ///
     /// bucket_starts has one extra guard entry at the end that
     /// is always randstrobes.len().
-    randstrobes: Vec<RefRandstrobe>,
     bucket_starts: Vec<BucketIndex>,
+
     pub contig_starts: ContigStarts,
 }
 
@@ -124,19 +146,29 @@ impl StrobemerIndex {
         bucket_starts: Vec<BucketIndex>,
         contig_starts: ContigStarts,
     ) -> Self {
+        // TODO takes lots of memory
+        let mut hash_offsets = Vec::with_capacity(randstrobes.len());
+        let mut ref_starts = Vec::with_capacity(randstrobes.len());
+        for randstrobe in randstrobes {
+            hash_offsets.push(randstrobe.hash_offset);
+            ref_starts.push(randstrobe.ref_start);
+        }
+
         StrobemerIndex {
             parameters,
             bits,
             filter_cutoff,
-            randstrobes,
+            hash_offsets,
+            ref_starts,
             bucket_starts,
             contig_starts,
         }
     }
 
     pub fn len(&self) -> usize {
-        self.randstrobes.len()
+        self.hash_offsets.len()
     }
+
     pub fn filter_cutoff(&self) -> usize {
         self.filter_cutoff
     }
@@ -187,18 +219,18 @@ impl StrobemerIndex {
         let top_n = (hash >> (64 - self.bits)) as usize;
         let position_start = start_position.unwrap_or(self.bucket_starts[top_n]);
         let position_end = self.bucket_starts[top_n + 1];
-        let bucket = &self.randstrobes[position_start..position_end];
+        let bucket = &self.hash_offsets[position_start..position_end];
         if bucket.is_empty() {
             return None;
         } else if bucket.len() < MAX_LINEAR_SEARCH {
-            for (pos, randstrobe) in bucket.iter().enumerate() {
-                if randstrobe.hash() & hash_mask == masked_hash {
+            for (pos, hash_offset) in bucket.iter().enumerate() {
+                if hash_offset.hash() & hash_mask == masked_hash {
                     return Some(IndexEntry {
                         strobemer_index: self,
                         position: position_start + pos,
                     });
                 }
-                if randstrobe.hash() & hash_mask > masked_hash {
+                if hash & hash_mask > masked_hash {
                     return None;
                 }
             }
@@ -236,7 +268,8 @@ impl StrobemerIndex {
     /// should have been called for the same hash some time before.
     pub fn prefetch_bucket(&self, hash: RandstrobeHash) {
         let top_n = (hash >> (64 - self.bits)) as usize;
-        let bucket = &self.randstrobes[self.bucket_starts[top_n]..self.bucket_starts[top_n + 1]];
+        let bucket =
+            &self.hash_offsets[self.bucket_starts[top_n]..self.bucket_starts[top_n + 1]];
         if bucket.len() <= 64 {
             // Small buckets (up to 64 randstrobes) are prefetched completely
             //
@@ -264,29 +297,28 @@ impl StrobemerIndex {
 }
 
 impl<'a> IndexEntry<'a> {
-    fn randstrobe(&self) -> &RefRandstrobe {
-        &self.strobemer_index.randstrobes[self.position]
-    }
+    /*fn randstrobe(&self) -> &RefRandstrobe {
+        &self.strobemer_index.randstrobes.randstrobes[self.position]
+    }*/
 
     pub fn hash(&self) -> RandstrobeHash {
-        self.randstrobe().hash()
-    }
-
-    pub fn ref_start(&self) -> usize {
-        self.randstrobe().ref_start()
+        self.strobemer_index.hash_offsets[self.position].hash()
     }
 
     pub fn strobe2_offset(&self) -> usize {
-        self.randstrobe().strobe2_offset()
+        self.strobemer_index.hash_offsets[self.position].strobe2_offset()
+    }
+
+    pub fn ref_start(&self) -> usize {
+        self.strobemer_index.ref_starts[self.position] as usize
     }
 
     pub fn get_hash_partial(&self) -> RandstrobeHash {
-        self.strobemer_index.randstrobes[self.position].hash()
-            & self.strobemer_index.parameters.randstrobe.main_hash_mask
+        self.hash() & self.strobemer_index.parameters.randstrobe.main_hash_mask
     }
 
     pub fn get_hash_partial_forward(&self) -> RandstrobeHash {
-        self.strobemer_index.randstrobes[self.position].hash_offset
+        self.hash()
             & self
                 .strobemer_index
                 .parameters
@@ -316,7 +348,7 @@ impl<'a> IndexEntry<'a> {
     pub fn get_count(&self, hash_mask: u64) -> usize {
         let position = self.position;
         const MAX_LINEAR_SEARCH: usize = 8;
-        let key = self.strobemer_index.randstrobes[position].hash();
+        let key = self.strobemer_index.entry(position).hash();
         let masked_key = key & hash_mask;
         let top_n = (key >> (64 - self.strobemer_index.bits)) as usize;
         let position_end = self.strobemer_index.bucket_starts[top_n + 1];
@@ -324,8 +356,7 @@ impl<'a> IndexEntry<'a> {
         if position_end - position < MAX_LINEAR_SEARCH {
             let mut count = 1;
             for position_start in position + 1..position_end {
-                if self.strobemer_index.randstrobes[position_start].hash() & hash_mask == masked_key
-                {
+                if self.strobemer_index.entry(position_start).hash() & hash_mask == masked_key {
                     count += 1;
                 } else {
                     break;
@@ -333,18 +364,16 @@ impl<'a> IndexEntry<'a> {
             }
             count
         } else {
-            let bucket = &self.strobemer_index.randstrobes[position..position_end];
+            let bucket = &self.strobemer_index.hash_offsets[position..position_end];
             custom_partition_point(bucket, |h| h.hash() & hash_mask <= masked_key)
         }
     }
 
     /// Return whether the randstrobe at the given position occurs more often than cutoff
     pub fn is_too_frequent_forward(&self, cutoff: usize) -> bool {
-        if self.position + self.strobemer_index.filter_cutoff
-            < self.strobemer_index.randstrobes.len()
-        {
-            self.strobemer_index.randstrobes[self.position].hash()
-                == self.strobemer_index.randstrobes[self.position + cutoff].hash()
+        if self.position + self.strobemer_index.filter_cutoff < self.strobemer_index.len() {
+            self.strobemer_index.entry(self.position).hash()
+                == self.strobemer_index.entry(self.position + cutoff).hash()
         } else {
             false
         }
@@ -367,10 +396,10 @@ impl<'a> IndexEntry<'a> {
     }
 
     pub fn is_too_frequent_forward_partial(&self, cutoff: usize) -> bool {
-        if self.position + cutoff < self.strobemer_index.randstrobes.len() {
-            self.strobemer_index.randstrobes[self.position].hash()
+        if self.position + cutoff < self.strobemer_index.len() {
+            self.strobemer_index.entry(self.position).hash()
                 & self.strobemer_index.parameters.randstrobe.main_hash_mask
-                == self.strobemer_index.randstrobes[self.position + cutoff].hash()
+                == self.strobemer_index.entry(self.position + cutoff).hash()
                     & self.strobemer_index.parameters.randstrobe.main_hash_mask
         } else {
             false
@@ -442,7 +471,8 @@ impl StrobemerIndex {
         }
         file.write_all(&rp.main_hash_mask.to_ne_bytes())?;
 
-        write_vec(&mut file, &self.randstrobes)?;
+        write_vec(&mut file, &self.hash_offsets)?;
+        write_vec(&mut file, &self.ref_starts)?;
         write_vec(&mut file, &self.bucket_starts)?;
 
         Ok(())
@@ -519,7 +549,8 @@ pub fn read_index<P: AsRef<Path>>(
         return Err(IndexReadingError::ParameterMismatch);
     }
 
-    let randstrobes = read_vec(&mut reader)?;
+    let hash_offsets = read_vec(&mut reader)?;
+    let ref_starts = read_vec(&mut reader)?;
     let bucket_starts = read_vec(&mut reader)?;
 
     if bucket_starts.len() != (1 << bits) + 1 {
@@ -530,7 +561,8 @@ pub fn read_index<P: AsRef<Path>>(
         parameters,
         bits,
         filter_cutoff,
-        randstrobes,
+        hash_offsets,
+        ref_starts,
         bucket_starts,
         contig_starts,
     })
@@ -638,9 +670,9 @@ mod tests {
         // With more bits, it becomes likely that the first bucket is empty
         for bits in 8..=16 {
             let index = make_index(&refseq, parameters.clone(), bits, 0.1, 1).0;
-            for (position, randstrobe) in index.randstrobes.iter().enumerate() {
-                let hash = randstrobe.hash();
-                if position > 0 && index.randstrobes[position - 1].hash() == hash {
+            for (position, hash_offset) in index.hash_offsets.iter().enumerate() {
+                let hash = hash_offset.hash();
+                if position > 0 && index.entry(position - 1).hash() == hash {
                     continue;
                 }
                 let found_position = index.get_full_forward(hash).map(|entry| entry.position);
@@ -668,17 +700,17 @@ mod tests {
 
         let (rc_index, _stats) = make_index(&rc_refseq, parameters.clone(), bits, 0.0000001, 1);
 
-        assert_eq!(fwd_index.randstrobes.len(), rc_index.randstrobes.len());
+        assert_eq!(fwd_index.len(), rc_index.len());
 
         // Iterate over fwd index entries and look up each hash in the rc index
-        for i in 0..fwd_index.randstrobes.len() {
-            let fwd_hash = fwd_index.randstrobes[i].hash();
+        for i in 0..fwd_index.len() {
+            let fwd_hash = fwd_index.entry(i).hash();
 
             let rev_pos_result = rc_index.get_partial(fwd_hash);
             assert!(rev_pos_result.is_some());
             let rev_entry = rev_pos_result.unwrap();
 
-            let rc_partial_query = fwd_index.randstrobes[i].hash()
+            let rc_partial_query = fwd_index.entry(i).hash()
                 ^ (1u64 << rc_index.parameters.randstrobe.partial_orientation_pos);
             let rev_pos_forward =
                 rc_index.get_partial_forward_from(rc_partial_query, rev_entry.position);
