@@ -305,8 +305,8 @@ struct Args {
 
     // Supplementary parameters
 
-    /// Report supplementary alignments
-    #[arg(long = "supplementary", help_heading = "Supplementary")]
+    /// Do not search for supplementary alignments
+    #[arg(long = "no-supplementary", action = clap::ArgAction::SetFalse, help_heading = "Supplementary")]
     supplementary: bool,
 
     /// Minimum score for a supplementary alignment to be reported

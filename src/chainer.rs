@@ -537,10 +537,23 @@ impl ChainingResult {
             primary_score
         };
 
+        // Track anchors whose successor scores higher to drop them from the
+        // candidate list before sorting.
+        let mut has_better_successor = vec![];
+        if supplementary {
+            has_better_successor = vec![false; n];
+            for j in 0..n {
+                let i = self.predecessors[j];
+                if i != usize::MAX && self.dp[j] > self.dp[i] {
+                    has_better_successor[i] = true;
+                }
+            }
+        }
+
         let mut candidates = vec![];
-        for i in 0..n {
-            if self.dp[i] >= valid_score {
-                candidates.push((i, self.dp[i]));
+        for (i, &score) in self.dp.iter().enumerate() {
+            if score >= valid_score && !(supplementary && has_better_successor[i]) {
+                candidates.push((i, score));
             }
         }
 

@@ -98,7 +98,7 @@ run on the primary.
 
 The supplementary alignment search runs for single-end reads only.
 
-Use `--supplementary` to turn it on.
+Use `--no-supplementary` to not search for supplementary alignments.
 
 
 (aemb)=
