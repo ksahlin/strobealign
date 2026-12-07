@@ -143,3 +143,79 @@ fn normalize_cigar(alignment: &mut Alignment, scores: &Scores) {
     alignment.score =
         (scores.score(&alignment.cigar) + (unclipped_ends * scores.end_bonus) as i32) as u32;
 }
+
+#[cfg(test)]
+mod test {
+    use super::*;
+    use crate::packed_seq::PackedSeq;
+    use crate::refseq::ContigType;
+    use std::str::FromStr;
+
+    #[test]
+    fn leading_deletion_is_removed() {
+        let refseq = RefSequence::new(
+            PackedSeq::from_slice(b"AAAACGTACGTA"),
+            vec![0],
+            vec!["contig".to_string()],
+            vec![ContigType::Regular],
+        )
+        .unwrap();
+        let mut alignment = Alignment {
+            contig_id: 0,
+            contig_start: 0,
+            cigar: Cigar::from_str("3= 1D 8=").unwrap(),
+            edit_distance: 1,
+            soft_clip_left: 0,
+            soft_clip_right: 0,
+            score: 0,
+            ref_span: 12,
+            is_revcomp: false,
+            gapped: true,
+            anchors: 0,
+            collisions: 0,
+        };
+
+        let read = Read::new(b"AAACGTACGTA");
+        left_shift_indels(&mut alignment, &refseq, &read, &Scores::default());
+
+        assert_eq!(alignment.cigar.to_string(), "11=");
+        assert_eq!(alignment.contig_start, 1);
+        assert_eq!(alignment.ref_span, 11);
+        assert_eq!(alignment.edit_distance, 0);
+        assert_eq!(alignment.score, 11 * 2 + 2 * 10);
+    }
+
+    #[test]
+    fn neighbouring_deletions_merge() {
+        let refseq = RefSequence::new(
+            PackedSeq::from_slice(b"ACGATTTTGCAT"),
+            vec![0],
+            vec!["contig".to_string()],
+            vec![ContigType::Regular],
+        )
+        .unwrap();
+        let mut alignment = Alignment {
+            contig_id: 0,
+            contig_start: 0,
+            cigar: Cigar::from_str("4= 1D 2= 1D 4=").unwrap(),
+            edit_distance: 2,
+            soft_clip_left: 0,
+            soft_clip_right: 0,
+            score: 0,
+            ref_span: 12,
+            is_revcomp: false,
+            gapped: true,
+            anchors: 0,
+            collisions: 0,
+        };
+
+        let read = Read::new(b"ACGATTGCAT");
+        left_shift_indels(&mut alignment, &refseq, &read, &Scores::default());
+
+        assert_eq!(alignment.cigar.to_string(), "4=2D6=");
+        assert_eq!(alignment.contig_start, 0);
+        assert_eq!(alignment.ref_span, 12);
+        assert_eq!(alignment.edit_distance, 2);
+        assert_eq!(alignment.score, 10 * 2 - (12 + 1) + 2 * 10);
+    }
+}
