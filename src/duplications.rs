@@ -214,8 +214,7 @@ fn build_alignment(
     })
 }
 
-// TODO: move query_ref_span and query_ref_len elsewhere
-pub fn query_ref_span(cigar: &Cigar) -> (usize, usize) {
+fn query_ref_span(cigar: &Cigar) -> (usize, usize) {
     let mut query = 0;
     let mut reference = 0;
 
@@ -228,7 +227,7 @@ pub fn query_ref_span(cigar: &Cigar) -> (usize, usize) {
     (query, reference)
 }
 
-pub fn query_ref_len(op: CigarOperation, len: usize) -> (usize, usize) {
+fn query_ref_len(op: CigarOperation, len: usize) -> (usize, usize) {
     match op {
         CigarOperation::Match | CigarOperation::Eq | CigarOperation::X => (len, len),
         CigarOperation::Insertion | CigarOperation::Softclip => (len, 0),

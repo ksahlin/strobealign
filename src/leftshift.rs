@@ -1,6 +1,5 @@
 use crate::aligner::Scores;
 use crate::cigar::{Cigar, CigarOperation, OpLen};
-use crate::duplications::{query_ref_len, query_ref_span};
 use crate::modes::align::Alignment;
 use crate::packed_seq::PackedSeqSlice;
 use crate::read::Read;
@@ -27,60 +26,145 @@ pub fn left_shift_indels(
     };
     let contig = refseq.contig(alignment.contig_id);
 
-    // Tracks if any indel was shifted, if not we don't have to rebuild the
-    // cigar
-    let mut shifted = false;
-    // Tracks if a match was emptied (length of 0), if so we need to normalize
-    // the cigar
-    let mut normalize = false;
+    let ops = alignment.cigar.ops_mut();
+    let mut indels = shifted_indels(
+        ops,
+        &contig,
+        query,
+        alignment.contig_start,
+        alignment.soft_clip_left,
+    );
 
-    // TODO: bypass the with_m() conversion
-    let mut cigar = alignment.cigar.with_m();
+    // Early return if no indels in the CIGAR
+    let Some(&(oplen, position)) = indels.first() else {
+        return;
+    };
 
-    let ops = cigar.ops_mut();
+    // Remove deletion starting the alignment
+    if position == 0 && oplen.op == CigarOperation::Deletion {
+        alignment.contig_start += oplen.len;
+        alignment.ref_span -= oplen.len;
+        alignment.edit_distance -= oplen.len;
+        indels.remove(0);
+    }
 
-    // The loop skips the first and the last operation, so the first one is counted here
-    let (query_len, ref_len) = query_ref_len(ops[0].op, ops[0].len);
-    let mut ref_pos = alignment.contig_start + ref_len;
-    let mut query_pos = alignment.soft_clip_left + query_len;
+    alignment.cigar = place_indels(ops, &indels);
 
-    for i in 1..ops.len() - 1 {
+    // Rescore the alignment
+    let unclipped_ends =
+        (alignment.soft_clip_left == 0) as u32 + (alignment.soft_clip_right == 0) as u32;
+    alignment.score =
+        (scores.score(&alignment.cigar) + (unclipped_ends * scores.end_bonus) as i32) as u32;
+}
+
+/// Returns every indel of the cigar with the leftmost position it can take:
+/// the matching (`=` and `X`) bases to its left, minus its left shift.
+fn shifted_indels(
+    ops: &[OpLen],
+    contig: &PackedSeqSlice,
+    query: &[u8],
+    contig_start: usize,
+    soft_clip_left: usize,
+) -> Vec<(OpLen, usize)> {
+    let mut indels = Vec::new();
+
+    let mut ref_pos = contig_start;
+    let mut query_pos = soft_clip_left;
+
+    // Matching bases up to the operation
+    let mut matched = 0;
+    // Position of the last indel
+    let mut previous_position = 0;
+
+    for i in 0..ops.len() {
         let OpLen { op, len } = ops[i];
 
-        // Left shift only indels surrounded by `M` operations
-        if (op == CigarOperation::Insertion || op == CigarOperation::Deletion)
-            && ops[i - 1].op == CigarOperation::Match
-            && ops[i + 1].op == CigarOperation::Match
-        {
-            let shift = max_left_shift(ops, i, &contig, query, ref_pos, query_pos);
-            ops[i - 1].len -= shift;
-            ops[i + 1].len += shift;
-
-            ref_pos -= shift;
-            query_pos -= shift;
-
-            shifted = shifted || shift > 0;
-            normalize = normalize || ops[i - 1].len == 0;
+        if op != CigarOperation::Insertion && op != CigarOperation::Deletion {
+            matched += len;
+            ref_pos += len;
+            query_pos += len;
+            continue;
         }
 
-        let (query_len, ref_len) = query_ref_len(op, len);
+        // Left shift only indels surrounded by `=` or `X` operations, with the
+        // position of the previous indel the limit
+        let mut shift = 0;
+        if (i > 0 && i + 1 < ops.len())
+            && (ops[i - 1].op == CigarOperation::Eq || ops[i - 1].op == CigarOperation::X)
+            && (ops[i + 1].op == CigarOperation::Eq || ops[i + 1].op == CigarOperation::X)
+        {
+            shift = max_left_shift(
+                ops,
+                i,
+                contig,
+                query,
+                ref_pos,
+                query_pos,
+                matched - previous_position,
+            );
+        }
 
-        ref_pos += ref_len;
-        query_pos += query_len;
+        previous_position = matched - shift;
+        indels.push((ops[i], previous_position));
+
+        if op == CigarOperation::Deletion {
+            ref_pos += len;
+        } else {
+            query_pos += len;
+        }
     }
 
-    if !shifted {
-        return;
+    indels
+}
+
+/// Writes the cigar with every indel at its shifted position. A shift changes
+/// how many matching bases fall to the left of an indel but never the order of
+/// those bases, so they are pushed as they come.
+fn place_indels(ops: &[OpLen], indels: &[(OpLen, usize)]) -> Cigar {
+    let mut cigar = Cigar::with_capacity(ops.len());
+
+    // The current operation being pushed
+    let mut index = 0;
+    // How much of the current operation is already pushed
+    let mut pushed = 0;
+    // Matching bases pushed so far
+    let mut matched = 0;
+
+    for &(indel, position) in indels {
+        // Insert the `=` and `X` operations before the indel
+        while matched < position {
+            if ops[index].op == CigarOperation::Insertion
+                || ops[index].op == CigarOperation::Deletion
+            {
+                index += 1;
+                continue;
+            }
+
+            let take = (position - matched).min(ops[index].len - pushed);
+            cigar.push(ops[index].op, take);
+            matched += take;
+            pushed += take;
+
+            // The operation is fully consumed, we move to the next
+            if pushed == ops[index].len {
+                index += 1;
+                pushed = 0;
+            }
+        }
+        // Insert the indel in the cigar
+        cigar.push(indel.op, indel.len);
     }
 
-    let query_end = query.len() - alignment.soft_clip_right;
-    let ref_end = alignment.contig_start + query_ref_span(&cigar).1;
-    let reference = contig.decode(alignment.contig_start, ref_end);
-    alignment.cigar = cigar.with_eqx(&query[alignment.soft_clip_left..query_end], &reference);
-
-    if normalize {
-        normalize_cigar(alignment, scores);
+    // Insert the last matching bases after the last indel
+    while index < ops.len() {
+        if ops[index].op != CigarOperation::Insertion && ops[index].op != CigarOperation::Deletion {
+            cigar.push(ops[index].op, ops[index].len - pushed);
+        }
+        index += 1;
+        pushed = 0;
     }
+
+    cigar
 }
 
 /// Returns how far left the indel at `index` can shift. A deletion covers bases of the reference
@@ -92,10 +176,9 @@ fn max_left_shift(
     query: &[u8],
     ref_pos: usize,
     query_pos: usize,
+    limit: usize,
 ) -> usize {
     let len = ops[index].len;
-    let limit = ops[index - 1].len;
-
     let mut shift = 0;
 
     if ops[index].op == CigarOperation::Deletion {
@@ -112,36 +195,6 @@ fn max_left_shift(
     }
 
     shift
-}
-
-/// Removes empty operations, merges neighbouring indels of the same kind and removes a leading
-/// deletion. The score follows from the cigar, so it is recomputed too.
-fn normalize_cigar(alignment: &mut Alignment, scores: &Scores) {
-    let mut cigar = Cigar::with_capacity(alignment.cigar.iter().len());
-
-    for OpLen { op, len } in alignment.cigar.iter() {
-        if len == 0 {
-            continue;
-        }
-
-        // The read does not cover a leading deletion, so the alignment starts after it
-        if cigar.is_empty() && op == CigarOperation::Deletion {
-            alignment.contig_start += len;
-            alignment.ref_span -= len;
-            alignment.edit_distance -= len;
-            continue;
-        }
-
-        cigar.push(op, len);
-    }
-
-    alignment.cigar = cigar;
-
-    // A merge of two indels saves a gap open, so the score is recomputed
-    let unclipped_ends =
-        (alignment.soft_clip_left == 0) as u32 + (alignment.soft_clip_right == 0) as u32;
-    alignment.score =
-        (scores.score(&alignment.cigar) + (unclipped_ends * scores.end_bonus) as i32) as u32;
 }
 
 #[cfg(test)]
