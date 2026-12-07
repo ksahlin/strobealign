@@ -28,6 +28,7 @@ use crate::io::sam::{
     MREVERSE, MUNMAP, PAIRED, PROPER_PAIR, READ1, READ2, REVERSE, SECONDARY, SUPPLEMENTARY,
     SamRecord, UNMAP,
 };
+use crate::leftshift::left_shift_indels;
 use crate::mcsstrategy::McsStrategy;
 use crate::modes::mapping_quality;
 use crate::read::Read;
@@ -594,7 +595,8 @@ pub fn align_single_end_read(
         mapq,
     }];
     reported.extend(supplementary);
-    let reported = split_duplications(
+
+    let mut reported = split_duplications(
         aligner,
         refseq,
         &read,
@@ -602,6 +604,11 @@ pub fn align_single_end_read(
         mapping_parameters,
         &mut details.align,
     );
+
+    for report in &mut reported {
+        left_shift_indels(&mut report.alignment, refseq, &read, &aligner.scores);
+    }
+
     let mut sa_tags = build_sa_tags(&reported, refseq, sam_output.cigar_eqx);
 
     for i in 0..reported.len() {
