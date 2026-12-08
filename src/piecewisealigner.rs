@@ -372,7 +372,8 @@ impl PiecewiseAligner {
 
     /// How far the inserted bases reach into the reference on either side of
     /// the insertion point, counted in reference bases: backward into
-    /// `left_reference`, then forward into `right_reference`.
+    /// `left_reference`, then forward into `right_reference`. Their sum
+    /// estimates the length of the repeat unit.
     pub fn insertion_reach(
         &self,
         inserted: &[u8],
@@ -391,8 +392,8 @@ impl PiecewiseAligner {
         )
     }
 
-    /// Aligns the inserted bases against `tiled_reference`, the duplicated unit repeated once
-    /// per copy.
+    /// Aligns the inserted bases against `tiled_reference`, the repeat unit
+    /// tiled once per extra copy.
     pub fn realign_copies(
         &self,
         inserted: &[u8],

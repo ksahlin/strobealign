@@ -173,8 +173,11 @@ struct DuplicatedCopy {
     cigar: Cigar,
 }
 
-/// None when the inserted bases are not a tandem duplication. A tiling that is not good enough
-/// falls through to the split rather than ending the search.
+/// None when the inserted bases are not a tandem duplication.
+///
+/// The multi-copy detection is tried first. It depends on an estimate of the repeat unit,
+/// which is never exact, so when it fails or is rejected the two-copy detection, which needs
+/// no repeat unit, can still describe the insertion as one extra copy.
 fn find_duplication(
     aligner: &Aligner,
     contig: &PackedSeqSlice,
@@ -194,7 +197,7 @@ fn find_duplication(
     let left_reference = contig.decode(left_start, ref_pos);
     let right_reference = contig.decode(ref_pos, right_end);
 
-    if let Some(duplication) = find_multi_copy(
+    if let Some(duplication) = find_multi_copy_duplication(
         aligner,
         insertion,
         &left_reference,
@@ -207,7 +210,7 @@ fn find_duplication(
         return Some(duplication);
     }
 
-    find_single_copy(
+    find_two_copy_duplication(
         aligner,
         insertion,
         &left_reference,
@@ -219,7 +222,8 @@ fn find_duplication(
     )
 }
 
-fn find_single_copy(
+/// Describes the insertion as one extra copy: the duplication has exactly two copies.
+fn find_two_copy_duplication(
     aligner: &Aligner,
     insertion: &[u8],
     left_reference: &[u8],
@@ -257,9 +261,12 @@ fn find_single_copy(
     })
 }
 
-/// A unit shorter than `min_unit` is not split into copies, and the insertion falls through to
-/// the single copy split.
-fn find_multi_copy(
+/// Describes the insertion as more than one extra copy of the repeat unit: the
+/// duplication has more than two copies. None if the repeat unit is shorter
+/// than `min_unit`, the duplication has fewer than two extra copies, an inner
+/// copy is shorter than `min_unit`, or the copies do not pass the score and
+/// `--dm` checks.
+fn find_multi_copy_duplication(
     aligner: &Aligner,
     insertion: &[u8],
     left_reference: &[u8],
@@ -269,7 +276,7 @@ fn find_multi_copy(
     min_unit: usize,
     band: usize,
 ) -> Option<Duplication> {
-    // Find approximate unit length (original copy size)
+    // Approximate repeat unit length
     let (backward, forward) =
         aligner.insertion_reach(insertion, left_reference, right_reference, band)?;
     let unit_len = forward + backward;
@@ -277,13 +284,14 @@ fn find_multi_copy(
         return None;
     }
 
-    // Estimate copy numbers
+    // Estimated number of extra copies: we need at least 2 to continue
     let copy_count = (insertion.len() as f64 / unit_len as f64).round() as usize;
     if copy_count < 2 {
         return None;
     }
 
-    // Creating the tiled_reference: (prefix + suffix) * copy_count.
+    // The tiled reference is the repeat unit, rotated to start at the insertion point, tiled
+    // copy_count times: (prefix + suffix) * copy_count.
     let unit_prefix = &right_reference[..forward];
     let unit_suffix = &left_reference[left_reference.len() - backward..];
     let mut tiled_reference = Vec::with_capacity(unit_len * copy_count);
@@ -307,10 +315,10 @@ fn find_multi_copy(
         return None;
     };
 
-    // Start of the unit on the reference
+    // Start of the repeat unit on the reference
     let unit_start = ref_pos - backward;
 
-    // Duplication head, deletions trimmed at it's end
+    // Head copy, deletions trimmed at its end
     let mut cigar = first.clone();
     if let Some(last_op) = cigar.last()
         && last_op.op == CigarOperation::Deletion
@@ -324,7 +332,7 @@ fn find_multi_copy(
         cigar,
     };
 
-    // Inner duplications, deletions trimmed on both ends
+    // Inner copies, deletions trimmed on both ends
     let mut inner = Vec::with_capacity(inner_cigars.len());
     for copy_cigar in inner_cigars {
         let mut cigar = copy_cigar.clone();
@@ -346,8 +354,8 @@ fn find_multi_copy(
             continue;
         }
 
-        // The multi copy split fails if an inner copy scores zero or less, or
-        // covers fewer read bases than the shortest unit.
+        // The multi-copy detection fails if an inner copy scores zero or less, or
+        // covers fewer read bases than `min_unit`.
         let (query_span, _) = query_ref_span(&cigar);
         if aligner.scores.score(&cigar) <= 0 || query_span < min_unit {
             return None;
@@ -362,7 +370,7 @@ fn find_multi_copy(
         query_start += query_span;
     }
 
-    // Duplication tail, deletions trimmed at it's front
+    // Tail copy, deletions trimmed at its front
     let mut cigar = last.clone();
     let mut ref_skip = 0;
     if let Some(first_op) = cigar.first()
@@ -432,8 +440,8 @@ fn split_cigar_at(cigar: &Cigar, ref_bound: usize) -> (Cigar, Cigar) {
     (before, after)
 }
 
-/// Builds an alignment for every copy between the head and the tail of a multi
-/// copy duplication. None is one of them has a score <= 0.
+/// Builds an alignment for every copy between the head and the tail of a multi-copy
+/// duplication. None if one of them aligns nothing or has a score <= 0.
 fn build_inner_alignments(
     source: &Alignment,
     duplication: &Duplication,

@@ -329,7 +329,7 @@ struct Args {
     #[arg(long = "dm", default_value_t = MappingParameters::default().min_duplication_matches, value_name = "FRACTION", help_heading = "Duplications")]
     min_duplication_matches: f32,
 
-    /// Minimum length of the repeated unit in a multi-copy duplication
+    /// Minimum length of the repeat unit in a multi-copy duplication
     #[arg(long = "du", default_value_t = MappingParameters::default().min_duplication_unit, value_name = "N", help_heading = "Duplications")]
     min_duplication_unit: usize,
 
@@ -991,11 +991,11 @@ fn print_statistics(
         details.align.duplications
     );
     debug!(
-        "Duplications with more than one copy:     {:12}",
+        "Duplications with more than two copies:   {:12}",
         details.align.multi_copy_duplications
     );
     debug!(
-        "Copies reported as duplications:          {:12}",
+        "Total extra copies in duplications:       {:12}",
         details.align.duplication_copies
     );
     debug!(

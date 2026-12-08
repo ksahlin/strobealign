@@ -109,26 +109,34 @@ bases (50 by default) is re-aligned against the two sides of the reference
 surrounding the insertion point, within a band of `--dw` diagonals (20 by
 default). The re-alignment returns two alignments that bridge the insertion
 gap: one extends the alignment past the insertion point, the other starts
-earlier on the reference, at the second copy. This treats the insertion as
-a single extra copy of the reference next to it.
+earlier on the reference, at the start of the repeat unit. This two-copy
+detection treats the insertion as one extra copy of the repeat unit next to it.
 
-An insertion can also hold several copies of the duplicated unit, as in an
-expansion of a variable number tandem repeat. Strobealign tries this first: it
-measures the unit by aligning the two ends of the insertion into the reference,
-estimates the number of copies, aligns the insertion against the unit repeated
-over the estimated number of copies and cuts the alignment at the unit
-boundaries. If there are fewer than two copies, if the unit is shorter than
-`--du` (20 by default), or if this fails, it falls back to a single copy.
+A duplication can also have more than two copies of the repeat unit, as in an
+expansion of a variable number tandem repeat. Strobealign tries a multi-copy
+detection first: it measures the repeat unit by aligning the two ends of the
+insertion into the reference, estimates the number of copies, aligns the
+insertion against the repeat unit tiled over the estimated number of copies and
+cuts the alignment at the repeat unit boundaries. If there would be fewer than
+three copies, if the repeat unit is shorter than `--du` (20 by default), or if
+a copy would be shorter than `--du` bases, it falls back to the two-copy
+detection.
+
+The two-copy detection is kept because estimating the repeat unit is never
+exact, so when the multi-copy detection fails or is rejected, the two-copy
+detection can still describe the insertion. A duplication whose repeat unit is
+shorter than `--du` can still be represented as one extra copy through the
+two-copy detection.
 
 Strobealign only reports a duplication it found if it passes a threshold of
-`--dm` (0.5 by default) matches over the inserted bases. A single copy must
-also cover at least `--dl` bases of the reference. The alignment is then
-split into one segment per copy, otherwise the insertion is kept as it is.
+`--dm` (0.5 by default) matches over the inserted bases. A two-copy
+duplication must also cover at least `--dl` bases of the reference. Each copy
+is then reported as its own record, otherwise the insertion is kept as it is.
 
-The segments have no read overlap and no gap, so the breakpoints are exact on
-both the read and the reference. The best scoring segment becomes the primary
-record and the others supplementary ones, each with an `SA:Z` tag that
-cross-references the other records of the read.
+The records created by duplication detection have no read overlap and no gap,
+so the breakpoints are exact on both the read and the reference. The best
+scoring record becomes the primary one and the others supplementary records,
+each with an `SA:Z` tag that cross-references the other records of the read.
 
 Duplication detection runs for single-end reads only.
 

@@ -71,10 +71,10 @@ pub struct AlignmentDetails {
     /// No. of insertions re-interpreted as tandem duplications
     pub duplications: usize,
 
-    /// No. of insertions that came out as more than one copy
+    /// No. of duplications with more than two copies
     pub multi_copy_duplications: usize,
 
-    /// No. of copies reported over all duplications.
+    /// No. of extra copies over all duplications
     pub duplication_copies: usize,
 
     /// No. of chains beside a primary that fit a variant pattern and were kept as candidates
