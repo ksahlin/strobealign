@@ -54,7 +54,7 @@ pub struct MappingParameters {
     pub use_ssw: bool,
     pub min_duplication_length: usize,
     pub min_duplication_matches: f32,
-    pub min_duplication_unit: usize,
+    pub min_repeat_unit_length: usize,
     pub duplication_band: usize,
 }
 
@@ -75,7 +75,7 @@ impl Default for MappingParameters {
             use_ssw: false,
             min_duplication_length: 50,
             min_duplication_matches: 0.5,
-            min_duplication_unit: 20,
+            min_repeat_unit_length: 20,
             duplication_band: 20,
         }
     }

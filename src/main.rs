@@ -330,8 +330,8 @@ struct Args {
     min_duplication_matches: f32,
 
     /// Minimum length of the repeat unit in a multi-copy duplication
-    #[arg(long = "du", default_value_t = MappingParameters::default().min_duplication_unit, value_name = "N", help_heading = "Duplications")]
-    min_duplication_unit: usize,
+    #[arg(long = "du", default_value_t = MappingParameters::default().min_repeat_unit_length, value_name = "N", help_heading = "Duplications")]
+    min_repeat_unit_length: usize,
 
     /// Bandwidth for re-aligning an insertion
     #[arg(long = "dw", default_value_t = MappingParameters::default().duplication_band, value_name = "N", help_heading = "Duplications")]
@@ -622,7 +622,7 @@ fn run() -> Result<(), CliError> {
         use_ssw: args.use_ssw,
         min_duplication_length: args.min_duplication_length,
         min_duplication_matches: args.min_duplication_matches,
-        min_duplication_unit: args.min_duplication_unit,
+        min_repeat_unit_length: args.min_repeat_unit_length,
         duplication_band: args.duplication_band,
     };
 

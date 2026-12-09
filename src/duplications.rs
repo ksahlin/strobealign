@@ -32,7 +32,7 @@ pub fn split_duplications(
             read,
             parameters.min_duplication_length,
             parameters.min_duplication_matches,
-            parameters.min_duplication_unit,
+            parameters.min_repeat_unit_length,
             parameters.duplication_band,
             details,
         );
