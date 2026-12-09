@@ -234,16 +234,16 @@ impl Aligner {
         ))
     }
 
-    pub fn realign_copies(
+    pub fn global_alignment(
         &self,
-        inserted: &[u8],
-        tiled_reference: &[u8],
+        query: &[u8],
+        reference: &[u8],
         band: usize,
     ) -> Option<AlignmentResult> {
         Some(
             self.piecewise_aligner
                 .as_ref()?
-                .realign_copies(inserted, tiled_reference, band),
+                .global_alignment(query, reference, band),
         )
     }
 }

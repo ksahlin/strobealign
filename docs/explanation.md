@@ -105,28 +105,26 @@ Use `--no-supplementary` to not search for supplementary alignments.
 
 Strobealign attempts to reinterpret insertions inside an alignment as tandem
 duplications. Once a read has been aligned, each insertion of at least `--dl`
-bases (50 by default) is re-aligned against the two sides of the reference
-surrounding the insertion point, within a band of `--dw` diagonals (20 by
-default). The re-alignment returns two alignments that bridge the insertion
-gap: one extends the alignment past the insertion point, the other starts
-earlier on the reference, at the start of the repeat unit. This two-copy
-detection treats the insertion as one extra copy of the repeat unit next to it.
+bases (50 by default) is re-aligned against the reference surrounding the
+insertion point, within a band of `--dw` diagonals (20 by default).
 
-A duplication can also have more than two copies of the repeat unit, as in an
-expansion of a variable number tandem repeat. Strobealign tries a multi-copy
-detection first: it measures the repeat unit by aligning the two ends of the
-insertion into the reference, estimates the number of copies, aligns the
-insertion against the repeat unit tiled over the estimated number of copies and
-cuts the alignment at the repeat unit boundaries. If there would be fewer than
-three copies, if the repeat unit is shorter than `--du` (20 by default), or if
-a copy would be shorter than `--du` bases, it falls back to the two-copy
-detection.
+A duplication can have more than two copies of the repeat unit, as in an
+expansion of a variable number tandem repeat, so the multi-copy detection runs
+first: it measures the repeat unit by aligning the two ends of the insertion
+into the reference, estimates the number of copies, aligns the insertion
+against the repeat unit tiled over the estimated number of copies and cuts the
+alignment at the repeat unit boundaries. If there would be fewer than three
+copies, if the repeat unit is shorter than `--du` (20 by default), or if a copy
+would be shorter than `--du` bases, it falls back to the two-copy detection.
 
-The two-copy detection is kept because estimating the repeat unit is never
-exact, so when the multi-copy detection fails or is rejected, the two-copy
-detection can still describe the insertion. A duplication whose repeat unit is
-shorter than `--du` can still be represented as one extra copy through the
-two-copy detection.
+The two-copy detection re-aligns the insertion against the two sides of the
+reference surrounding the insertion point, which returns two alignments that
+bridge the insertion gap: one extends the alignment past the insertion point,
+the other starts earlier on the reference, at the start of the repeat unit. It
+treats the insertion as one extra copy of the repeat unit next to it. Since it
+needs no estimate of the repeat unit, which is never exact, it still describes
+the insertion when the multi-copy detection fails or is rejected, and it is how
+a duplication whose repeat unit is shorter than `--du` is represented.
 
 Strobealign only reports a duplication it found if it passes a threshold of
 `--dm` (0.5 by default) matches over the inserted bases. A two-copy

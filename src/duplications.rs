@@ -51,8 +51,8 @@ pub fn split_duplications(
 }
 
 /// Cuts the alignment into one alignment per copy wherever an insertion of at least `min_length`
-/// bases turns out to be a tandem duplication. A `min_length` of zero turns this off. Always
-/// returns at least the alignment it was given.
+/// bases turns out to be a tandem duplication of a repeat unit of at least `min_unit` bases. A
+/// `min_length` of zero turns this off. Always returns at least the alignment it was given.
 pub fn reinterpret_insertions(
     aligner: &Aligner,
     alignment: Alignment,
@@ -173,7 +173,8 @@ struct DuplicatedCopy {
     cigar: Cigar,
 }
 
-/// None when the inserted bases are not a tandem duplication.
+/// Describes the insertion as extra copies of the repeat unit it sits in. Returns the copies,
+/// or None when the inserted bases are not a tandem duplication.
 ///
 /// The multi-copy detection is tried first. It depends on an estimate of the repeat unit,
 /// which is never exact, so when it fails or is rejected the two-copy detection, which needs
@@ -222,7 +223,10 @@ fn find_duplication(
     )
 }
 
-/// Describes the insertion as one extra copy: the duplication has exactly two copies.
+/// Describes the insertion as one extra copy of the repeat unit next to it, so the duplication
+/// has exactly two copies. Returns the head and the tail copy, or None if the two together
+/// cover fewer than `min_length` reference bases or match less than `min_matches` of the
+/// insertion.
 fn find_two_copy_duplication(
     aligner: &Aligner,
     insertion: &[u8],
@@ -261,11 +265,10 @@ fn find_two_copy_duplication(
     })
 }
 
-/// Describes the insertion as more than one extra copy of the repeat unit: the
-/// duplication has more than two copies. None if the repeat unit is shorter
-/// than `min_unit`, the duplication has fewer than two extra copies, an inner
-/// copy is shorter than `min_unit`, or the copies do not pass the score and
-/// `--dm` checks.
+/// Describes the insertion as more than one extra copy of the repeat unit, so the duplication
+/// has more than two copies. Returns the copies, or None if the repeat unit is shorter than
+/// `min_unit`, the duplication has fewer than two extra copies, an inner copy is shorter than
+/// `min_unit`, or the copies do not pass the score and `min_matches` checks.
 fn find_multi_copy_duplication(
     aligner: &Aligner,
     insertion: &[u8],
@@ -290,8 +293,9 @@ fn find_multi_copy_duplication(
         return None;
     }
 
-    // The tiled reference is the repeat unit, rotated to start at the insertion point, tiled
-    // copy_count times: (prefix + suffix) * copy_count.
+    // The insertion starts in the middle of the repeat unit, so the unit is tiled from the
+    // insertion point on: the bases of the unit that follow it, then the ones that precede
+    // it, repeated copy_count times.
     let unit_prefix = &right_reference[..forward];
     let unit_suffix = &left_reference[left_reference.len() - backward..];
     let mut tiled_reference = Vec::with_capacity(unit_len * copy_count);
@@ -301,7 +305,7 @@ fn find_multi_copy_duplication(
     }
 
     // Aligning the insertion against the tiled reference
-    let tiled_alignment = aligner.realign_copies(insertion, &tiled_reference, band)?;
+    let tiled_alignment = aligner.global_alignment(insertion, &tiled_reference, band)?;
 
     // Cut the cigar of the tiled_alignment to get the cigar of each copy. The head only
     // reaches the end of the unit it starts in, the copies after it span a whole unit each

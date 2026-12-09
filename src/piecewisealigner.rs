@@ -392,17 +392,12 @@ impl PiecewiseAligner {
         )
     }
 
-    /// Aligns the inserted bases against `tiled_reference`, the repeat unit
-    /// tiled once per extra copy.
-    pub fn realign_copies(
-        &self,
-        inserted: &[u8],
-        tiled_reference: &[u8],
-        band: usize,
-    ) -> AlignmentResult {
+    /// Returns an alignment of the whole `query` against the whole `reference`,
+    /// within a band of `band` diagonals.
+    pub fn global_alignment(&self, query: &[u8], reference: &[u8], band: usize) -> AlignmentResult {
         self.simd_aligner
             .borrow_mut()
-            .global_alignment(inserted, tiled_reference, Some(band))
+            .global_alignment(query, reference, Some(band))
     }
 }
 
