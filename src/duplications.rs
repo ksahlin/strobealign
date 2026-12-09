@@ -1,7 +1,7 @@
 use std::cmp::Reverse;
 
 use crate::aligner::{Aligner, Scores};
-use crate::cigar::{Cigar, CigarOperation, OpLen};
+use crate::cigar::{Cigar, CigarOperation, OpLen, query_ref_len};
 use crate::details::AlignmentDetails;
 use crate::modes::align::{Alignment, AlignmentWithMapq, MappingParameters};
 use crate::packed_seq::PackedSeqSlice;
@@ -303,12 +303,12 @@ fn find_multi_copy_duplication(
     // Aligning the insertion against the tiled reference
     let tiled_alignment = aligner.realign_copies(insertion, &tiled_reference, band)?;
 
-    // Cut the cigar of the tiled_alignment to get the cigar of each copy
-    let mut copy_bounds = Vec::with_capacity(copy_count);
-    for index in 0..copy_count {
-        copy_bounds.push(forward + index * unit_len);
-    }
-    let copy_cigars = cut_copy_cigars(tiled_alignment.cigar, &copy_bounds);
+    // Cut the cigar of the tiled_alignment to get the cigar of each copy. The head only
+    // reaches the end of the unit it starts in, the copies after it span a whole unit each
+    // and the tail is what is left over.
+    let mut copy_lengths = vec![unit_len; copy_count];
+    copy_lengths[0] = forward;
+    let copy_cigars = tiled_alignment.cigar.split_into(&copy_lengths);
 
     // Separate first, last and inner copies
     let [first, inner_cigars @ .., last] = &copy_cigars[..] else {
@@ -397,49 +397,6 @@ fn find_multi_copy_duplication(
     Some(Duplication { head, inner, tail })
 }
 
-fn cut_copy_cigars(cigar: Cigar, copy_bounds: &[usize]) -> Vec<Cigar> {
-    debug_assert!(copy_bounds.is_sorted());
-    let mut copy_cigars = Vec::with_capacity(copy_bounds.len() + 1);
-    let mut copy_start = 0;
-    let mut rest = cigar;
-
-    for &ref_bound in copy_bounds {
-        let (copy_cigar, remainder) = split_cigar_at(&rest, ref_bound - copy_start);
-        copy_cigars.push(copy_cigar);
-        copy_start = ref_bound;
-        rest = remainder;
-    }
-    copy_cigars.push(rest);
-
-    copy_cigars
-}
-
-fn split_cigar_at(cigar: &Cigar, ref_bound: usize) -> (Cigar, Cigar) {
-    let mut before = Cigar::new();
-    let mut after = Cigar::new();
-    let mut consumed = 0;
-
-    for OpLen { op, len } in cigar.iter() {
-        let (_, ref_len) = query_ref_len(op, len);
-        // Insertions do no advance on the reference
-        if ref_len == 0 {
-            if after.is_empty() {
-                before.push(op, len);
-            } else {
-                after.push(op, len);
-            }
-            continue;
-        }
-        // split the cigar between what goes before and after
-        let taken = len.min(ref_bound.saturating_sub(consumed));
-        before.push(op, taken);
-        after.push(op, len - taken);
-        consumed += len;
-    }
-
-    (before, after)
-}
-
 /// Builds an alignment for every copy between the head and the tail of a multi-copy
 /// duplication. Returns None if one of them aligns nothing or has a score <= 0.
 fn build_inner_alignments(
@@ -513,36 +470,4 @@ fn query_ref_span(cigar: &Cigar) -> (usize, usize) {
     }
 
     (query, reference)
-}
-
-fn query_ref_len(op: CigarOperation, len: usize) -> (usize, usize) {
-    match op {
-        CigarOperation::Match | CigarOperation::Eq | CigarOperation::X => (len, len),
-        CigarOperation::Insertion | CigarOperation::Softclip => (len, 0),
-        CigarOperation::Deletion | CigarOperation::Skip => (0, len),
-        CigarOperation::Hardclip | CigarOperation::Pad => (0, 0),
-    }
-}
-
-#[cfg(test)]
-mod test {
-    use super::*;
-
-    #[test]
-    fn cut_copy_cigars_bounds() {
-        let cigars = cut_copy_cigars("20=".parse().unwrap(), &[5, 15]);
-        assert_eq!(cigars.len(), 3);
-        assert_eq!(cigars[0].to_string(), "5=");
-        assert_eq!(cigars[1].to_string(), "10=");
-        assert_eq!(cigars[2].to_string(), "5=");
-
-        let cigars = cut_copy_cigars("10=5I10=".parse().unwrap(), &[10]);
-        assert_eq!(cigars[0].to_string(), "10=5I");
-        assert_eq!(cigars[1].to_string(), "10=");
-
-        let cigars = cut_copy_cigars("10=".parse().unwrap(), &[10, 20]);
-        assert_eq!(cigars.len(), 3);
-        assert!(cigars[1].is_empty());
-        assert!(cigars[2].is_empty());
-    }
 }
