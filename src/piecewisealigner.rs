@@ -370,7 +370,7 @@ impl PiecewiseAligner {
         )
     }
 
-    /// How far the inserted bases reach into the reference on either side of
+    /// Returns how far the inserted bases reach into the reference on either side of
     /// the insertion point, counted in reference bases: backward into
     /// `left_reference`, then forward into `right_reference`. Their sum
     /// estimates the length of the repeat unit.

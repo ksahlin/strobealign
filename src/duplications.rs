@@ -441,7 +441,7 @@ fn split_cigar_at(cigar: &Cigar, ref_bound: usize) -> (Cigar, Cigar) {
 }
 
 /// Builds an alignment for every copy between the head and the tail of a multi-copy
-/// duplication. None if one of them aligns nothing or has a score <= 0.
+/// duplication. Returns None if one of them aligns nothing or has a score <= 0.
 fn build_inner_alignments(
     source: &Alignment,
     duplication: &Duplication,
