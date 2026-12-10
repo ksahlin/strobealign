@@ -337,6 +337,10 @@ struct Args {
     #[arg(long = "dw", default_value_t = MappingParameters::default().duplication_band, value_name = "N", help_heading = "Duplications")]
     duplication_band: usize,
 
+    /// Skip the collapse of indel groups
+    #[arg(long = "no-collapse", action = clap::ArgAction::SetFalse, hide = true)]
+    collapse: bool,
+
     /// Path to input reference (in FASTA format)
     ref_path: String,
 
@@ -624,6 +628,7 @@ fn run() -> Result<(), CliError> {
         min_duplication_matches: args.min_duplication_matches,
         min_repeat_unit_length: args.min_repeat_unit_length,
         duplication_band: args.duplication_band,
+        collapse: args.collapse,
     };
 
     let chaining_parameters = ChainingParameters {

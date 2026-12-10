@@ -2,6 +2,7 @@ pub mod aligner;
 pub mod chain;
 pub mod chainer;
 pub mod cigar;
+pub mod collapse;
 pub mod details;
 pub mod duplications;
 pub mod hit;

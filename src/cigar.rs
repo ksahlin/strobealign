@@ -173,10 +173,15 @@ impl Cigar {
     }
 
     pub fn extend(&mut self, other: &Cigar) {
-        // TODO use push only for first, then extend
-        for oplen in &other.ops {
-            self.push(oplen.op, oplen.len)
-        }
+        self.extend_from_slice(&other.ops);
+    }
+
+    pub fn extend_from_slice(&mut self, ops: &[OpLen]) {
+        let Some((first, rest)) = ops.split_first() else {
+            return;
+        };
+        self.push(first.op, first.len);
+        self.ops.extend_from_slice(rest);
     }
 
     /// Return edit distance. Assumes =/X is used - M operations are not counted!

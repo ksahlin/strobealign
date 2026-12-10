@@ -463,7 +463,8 @@ fn build_alignment(
     })
 }
 
-fn query_ref_span(cigar: &Cigar) -> (usize, usize) {
+// TODO: move these helpers somwhere else
+pub fn query_ref_span(cigar: &Cigar) -> (usize, usize) {
     let mut query = 0;
     let mut reference = 0;
 
