@@ -104,8 +104,8 @@ impl Cigar {
         self.ops.is_empty()
     }
 
-    pub fn ops_mut(&mut self) -> &mut [OpLen] {
-        &mut self.ops
+    pub fn ops(&self) -> &[OpLen] {
+        &self.ops
     }
 
     pub fn push(&mut self, op: CigarOperation, len: usize) {
