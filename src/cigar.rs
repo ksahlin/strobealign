@@ -104,6 +104,10 @@ impl Cigar {
         self.ops.is_empty()
     }
 
+    pub fn ops(&self) -> &[OpLen] {
+        &self.ops
+    }
+
     pub fn push(&mut self, op: CigarOperation, len: usize) {
         if len == 0 {
             return;
