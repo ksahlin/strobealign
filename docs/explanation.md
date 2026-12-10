@@ -101,6 +101,46 @@ The supplementary alignment search runs for single-end reads only.
 Use `--no-supplementary` to not search for supplementary alignments.
 
 
+### Duplication detection
+
+Strobealign attempts to reinterpret insertions inside an alignment as tandem
+duplications. Once a read has been aligned, each insertion of at least `--dl`
+bases (50 by default) is re-aligned against the reference surrounding the
+insertion point, within a band of `--dw` diagonals (20 by default).
+
+A duplication can have more than two copies of the repeat unit, as in an
+expansion of a variable number tandem repeat, so the multi-copy detection runs
+first: it measures the repeat unit by aligning the two ends of the insertion
+into the reference, estimates the number of copies, aligns the insertion
+against the repeat unit tiled over the estimated number of copies and cuts the
+alignment at the repeat unit boundaries. If there would be fewer than three
+copies, if the repeat unit is shorter than `--du` (20 by default), or if a copy
+would be shorter than `--du` bases, it falls back to the two-copy detection.
+
+The two-copy detection re-aligns the insertion against the two sides of the
+reference surrounding the insertion point, which returns two alignments that
+bridge the insertion gap: one extends the alignment past the insertion point,
+the other starts earlier on the reference, at the start of the repeat unit. It
+treats the insertion as one extra copy of the repeat unit next to it. Since it
+needs no estimate of the repeat unit, which is never exact, it still describes
+the insertion when the multi-copy detection fails or is rejected, and it is how
+a duplication whose repeat unit is shorter than `--du` is represented.
+
+Strobealign only reports a duplication it found if it passes a threshold of
+`--dm` (0.5 by default) matches over the inserted bases. A two-copy
+duplication must also cover at least `--dl` bases of the reference. Each copy
+is then reported as its own record, otherwise the insertion is kept as it is.
+
+The records created by duplication detection have no read overlap and no gap,
+so the breakpoints are exact on both the read and the reference. The best
+scoring record becomes the primary one and the others supplementary records,
+each with an `SA:Z` tag that cross-references the other records of the read.
+
+Duplication detection runs for single-end reads only.
+
+`--dl 0` turns detection off.
+
+
 (aemb)=
 ## Abundance estimation mode
 

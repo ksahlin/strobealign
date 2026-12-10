@@ -123,7 +123,7 @@ impl Display for SamRecord {
                 details.align.tried_alignment,
                 details.align.gapped,
                 details.align.best_alignments,
-                details.align.duplications,
+                details.align.duplication_copies,
             )?;
             if self.flags & PAIRED != 0 {
                 write!(f, "\tmr:i:{}", details.align.mate_rescue)?;

@@ -369,6 +369,36 @@ impl PiecewiseAligner {
             Some(band),
         )
     }
+
+    /// Returns how far the inserted bases reach into the reference on either side of
+    /// the insertion point, counted in reference bases: backward into
+    /// `left_reference`, then forward into `right_reference`. Their sum
+    /// estimates the length of the repeat unit.
+    pub fn insertion_reach(
+        &self,
+        inserted: &[u8],
+        left_reference: &[u8],
+        right_reference: &[u8],
+        band: usize,
+    ) -> (usize, usize) {
+        let mut aligner = self.simd_aligner.borrow_mut();
+        let into_left =
+            aligner.local_start_alignment(inserted, left_reference, Some(band), false, None);
+        let into_right =
+            aligner.local_end_alignment(inserted, right_reference, Some(band), false, None);
+        (
+            left_reference.len() - into_left.ref_start,
+            into_right.ref_end,
+        )
+    }
+
+    /// Returns an alignment of the whole `query` against the whole `reference`,
+    /// within a band of `band` diagonals.
+    pub fn global_alignment(&self, query: &[u8], reference: &[u8], band: usize) -> AlignmentResult {
+        self.simd_aligner
+            .borrow_mut()
+            .global_alignment(query, reference, Some(band))
+    }
 }
 
 #[cfg(test)]

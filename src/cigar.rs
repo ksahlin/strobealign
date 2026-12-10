@@ -59,6 +59,16 @@ impl CigarOperation {
     }
 }
 
+/// Returns how many query and how many reference bases an operation of this length covers.
+pub fn query_ref_len(op: CigarOperation, len: usize) -> (usize, usize) {
+    match op {
+        CigarOperation::Match | CigarOperation::Eq | CigarOperation::X => (len, len),
+        CigarOperation::Insertion | CigarOperation::Softclip => (len, 0),
+        CigarOperation::Deletion | CigarOperation::Skip => (0, len),
+        CigarOperation::Hardclip | CigarOperation::Pad => (0, 0),
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct OpLen {
     pub op: CigarOperation,
@@ -107,6 +117,26 @@ impl Cigar {
 
     pub fn push_unnormalized(&mut self, op: CigarOperation, len: usize) {
         self.ops.push(OpLen { op, len });
+    }
+
+    pub fn first(&self) -> Option<OpLen> {
+        self.ops.first().copied()
+    }
+
+    pub fn last(&self) -> Option<OpLen> {
+        self.ops.last().copied()
+    }
+
+    pub fn pop_front(&mut self) -> Option<OpLen> {
+        if self.ops.is_empty() {
+            None
+        } else {
+            Some(self.ops.remove(0))
+        }
+    }
+
+    pub fn pop(&mut self) -> Option<OpLen> {
+        self.ops.pop()
     }
 
     /// Return a new Cigar that uses M operations instead of =/X
@@ -162,6 +192,50 @@ impl Cigar {
             .filter(|op_len| op_len.op == CigarOperation::Eq)
             .map(|op_len| op_len.len)
             .sum()
+    }
+
+    /// Returns the two halves of the CIGAR on either side of `bound`, a reference offset
+    /// counted from the start of the CIGAR.
+    pub fn split_at(&self, bound: usize) -> (Cigar, Cigar) {
+        let mut before = Cigar::new();
+        let mut after = Cigar::new();
+        let mut consumed = 0;
+
+        for OpLen { op, len } in self.iter() {
+            let (_, ref_len) = query_ref_len(op, len);
+            if ref_len == 0 {
+                if after.is_empty() {
+                    before.push(op, len);
+                } else {
+                    after.push(op, len);
+                }
+                continue;
+            }
+            // Split the operation between the two halves
+            let taken = len.min(bound.saturating_sub(consumed));
+            before.push(op, taken);
+            after.push(op, len - taken);
+            consumed += len;
+        }
+
+        (before, after)
+    }
+
+    /// Returns the CIGAR cut into consecutive pieces spanning the reference
+    /// `lengths`, the remainder last. CIGARs are empty where the lengths reach
+    /// past the end.
+    pub fn split_into(&self, lengths: &[usize]) -> Vec<Cigar> {
+        let mut pieces = Vec::with_capacity(lengths.len() + 1);
+        let mut rest = self.clone();
+
+        for &length in lengths {
+            let (piece, remainder) = rest.split_at(length);
+            pieces.push(piece);
+            rest = remainder;
+        }
+        pieces.push(rest);
+
+        pieces
     }
 
     /// Iterate over the operations and their lengths.
@@ -386,4 +460,22 @@ mod test {
         CHECK(Cigar("3=1X4D5I7=").edit_distance() == 10);
     }
     */
+
+    #[test]
+    fn split_into_lengths() {
+        let cigars = "20=".parse::<Cigar>().unwrap().split_into(&[5, 10]);
+        assert_eq!(cigars.len(), 3);
+        assert_eq!(cigars[0].to_string(), "5=");
+        assert_eq!(cigars[1].to_string(), "10=");
+        assert_eq!(cigars[2].to_string(), "5=");
+
+        let cigars = "10=5I10=".parse::<Cigar>().unwrap().split_into(&[10]);
+        assert_eq!(cigars[0].to_string(), "10=5I");
+        assert_eq!(cigars[1].to_string(), "10=");
+
+        let cigars = "10=".parse::<Cigar>().unwrap().split_into(&[10, 10]);
+        assert_eq!(cigars.len(), 3);
+        assert!(cigars[1].is_empty());
+        assert!(cigars[2].is_empty());
+    }
 }

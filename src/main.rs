@@ -329,6 +329,10 @@ struct Args {
     #[arg(long = "dm", default_value_t = MappingParameters::default().min_duplication_matches, value_name = "FRACTION", help_heading = "Duplications")]
     min_duplication_matches: f32,
 
+    /// Minimum length of the repeat unit in a multi-copy duplication
+    #[arg(long = "du", default_value_t = MappingParameters::default().min_repeat_unit_length, value_name = "N", help_heading = "Duplications")]
+    min_repeat_unit_length: usize,
+
     /// Bandwidth for re-aligning an insertion
     #[arg(long = "dw", default_value_t = MappingParameters::default().duplication_band, value_name = "N", help_heading = "Duplications")]
     duplication_band: usize,
@@ -618,6 +622,7 @@ fn run() -> Result<(), CliError> {
         use_ssw: args.use_ssw,
         min_duplication_length: args.min_duplication_length,
         min_duplication_matches: args.min_duplication_matches,
+        min_repeat_unit_length: args.min_repeat_unit_length,
         duplication_band: args.duplication_band,
     };
 
@@ -984,6 +989,14 @@ fn print_statistics(
     debug!(
         "Insertions reinterpreted as duplications: {:12}",
         details.align.duplications
+    );
+    debug!(
+        "Duplications with more than two copies:   {:12}",
+        details.align.multi_copy_duplications
+    );
+    debug!(
+        "Total extra copies in duplications:       {:12}",
+        details.align.duplication_copies
     );
     debug!(
         "Supplementary candidates:                 {:12}               Per read: {:7.1}",

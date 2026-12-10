@@ -71,6 +71,12 @@ pub struct AlignmentDetails {
     /// No. of insertions re-interpreted as tandem duplications
     pub duplications: usize,
 
+    /// No. of duplications with more than two copies
+    pub multi_copy_duplications: usize,
+
+    /// No. of extra copies over all duplications
+    pub duplication_copies: usize,
+
     /// No. of chains beside a primary that fit a variant pattern and were kept as candidates
     pub supplementary_candidates: usize,
 
@@ -97,6 +103,8 @@ impl ops::AddAssign<AlignmentDetails> for AlignmentDetails {
         self.best_alignments += rhs.best_alignments;
         self.duplication_candidates += rhs.duplication_candidates;
         self.duplications += rhs.duplications;
+        self.multi_copy_duplications += rhs.multi_copy_duplications;
+        self.duplication_copies += rhs.duplication_copies;
         self.supplementary_candidates += rhs.supplementary_candidates;
         self.supplementary_extended += rhs.supplementary_extended;
         self.supplementary += rhs.supplementary;
