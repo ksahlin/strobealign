@@ -26,7 +26,7 @@ pub fn left_shift_indels(
     };
     let contig = refseq.contig(alignment.contig_id);
 
-    let ops = alignment.cigar.ops_mut();
+    let ops = alignment.cigar.ops();
     let mut indels = shifted_indels(
         ops,
         &contig,
