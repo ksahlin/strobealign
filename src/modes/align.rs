@@ -13,11 +13,11 @@ use fastrand::Rng;
 use log::trace;
 use memchr::memmem;
 
-use crate::aligner::Aligner;
+use crate::aligner::{Aligner, Scores};
 use crate::aligner::{AlignmentInfo, hamming_align, hamming_distance};
 use crate::chain::Chain;
 use crate::chainer::Anchor;
-use crate::cigar::{Cigar, CigarOperation};
+use crate::cigar::{Cigar, CigarOperation, OpLen};
 use crate::details::{AlignmentDetails, ChainDetails, Details};
 use crate::duplications::split_duplications;
 use crate::hit::HitsDetails;
@@ -596,7 +596,7 @@ pub fn align_single_end_read(
         mapq,
     }];
     reported.extend(supplementary);
-    let reported = split_duplications(
+    let mut reported = split_duplications(
         aligner,
         refseq,
         &read,
@@ -604,6 +604,12 @@ pub fn align_single_end_read(
         mapping_parameters,
         &mut details.align,
     );
+
+    for report in &mut reported {
+        // TODO: call left_shift_indels before the trim once the left shift is merged
+        trim_insertion_ends(&mut report.alignment, &aligner.scores);
+    }
+
     let mut sa_tags = build_sa_tags(&reported, refseq, sam_output.cigar_eqx);
 
     for i in 0..reported.len() {
@@ -652,6 +658,41 @@ pub fn align_single_end_read(
     details.align.time_extend = timer.elapsed().as_secs_f64();
 
     (sam_records, details)
+}
+
+/// Turns an insertion at either end of the alignment into soft clip
+fn trim_insertion_ends(alignment: &mut Alignment, scores: &Scores) {
+    let mut trimmed = false;
+
+    if let Some(OpLen {
+        op: CigarOperation::Insertion,
+        len,
+    }) = alignment.cigar.first()
+    {
+        alignment.soft_clip_left += len;
+        alignment.edit_distance -= len;
+        alignment.cigar.pop_front();
+        trimmed = true;
+    }
+    if let Some(OpLen {
+        op: CigarOperation::Insertion,
+        len,
+    }) = alignment.cigar.last()
+    {
+        alignment.soft_clip_right += len;
+        alignment.edit_distance -= len;
+        alignment.cigar.pop();
+        trimmed = true;
+    }
+
+    if !trimmed {
+        return;
+    }
+
+    let unclipped_ends =
+        (alignment.soft_clip_left == 0) as u32 + (alignment.soft_clip_right == 0) as u32;
+    alignment.score =
+        (scores.score(&alignment.cigar) + (unclipped_ends * scores.end_bonus) as i32).max(0) as u32;
 }
 
 // output piecewise vs SSW alignments for debugging
