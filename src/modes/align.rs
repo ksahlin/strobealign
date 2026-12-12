@@ -28,6 +28,9 @@ use crate::io::sam::{
     MREVERSE, MUNMAP, PAIRED, PROPER_PAIR, READ1, READ2, REVERSE, SECONDARY, SUPPLEMENTARY,
     SamRecord, UNMAP,
 };
+use crate::mapq::{
+    AlignmentSummary, ChainSummary, MapqModel, bwa_mapq, dp_max, match_and_block_length,
+};
 use crate::mcsstrategy::McsStrategy;
 use crate::modes::mapping_quality;
 use crate::read::Read;
@@ -55,6 +58,14 @@ pub struct MappingParameters {
     pub min_duplication_length: usize,
     pub min_duplication_matches: f32,
     pub duplication_band: usize,
+    /// Formula for the single-end mapping quality
+    pub mapq_model: MapqModel,
+    /// Stop extending chains after the second one once a perfect alignment
+    /// was found
+    pub perfect_hit_stop: bool,
+    /// Lower bound for the competing chain score in the fallback of the
+    /// bwa MAPQ model (same as the chaining `min_chain_score`)
+    pub min_chain_score: f32,
 }
 
 impl Default for MappingParameters {
@@ -75,6 +86,9 @@ impl Default for MappingParameters {
             min_duplication_length: 50,
             min_duplication_matches: 0.80,
             duplication_band: 20,
+            mapq_model: MapqModel::default(),
+            perfect_hit_stop: true,
+            min_chain_score: 40.0,
         }
     }
 }
@@ -480,6 +494,11 @@ pub fn align_single_end_read(
     aligner: &Aligner,
     rng: &mut Rng,
 ) -> (Vec<SamRecord>, Details) {
+    let repeat_fraction = if hits_details.total_hits() > 0 {
+        hits_details.total_filtered() as f64 / hits_details.total_hits() as f64
+    } else {
+        0.0
+    };
     let mut details = Details::new(hits_details, chain_details);
 
     let timer = Instant::now();
@@ -500,17 +519,38 @@ pub fn align_single_end_read(
     let mut best_alignment = None;
 
     let read = Read::new(&record.sequence);
+    let use_bwa_mapq = mapping_parameters.mapq_model == MapqModel::Bwa;
+    // For the bwa MAPQ model: every alignment made, and the chain it came from
+    let mut summaries = Vec::new();
+    let mut summary_chains = Vec::new();
+    let mut best_summary_index = 0;
+    let chain_summaries: Vec<ChainSummary> = if use_bwa_mapq {
+        chains
+            .iter()
+            .map(|chain| ChainSummary {
+                query_start: chain.query_start,
+                query_end: chain.query_end,
+                ref_start: chain.ref_start,
+                ref_end: chain.ref_end,
+                is_revcomp: chain.is_revcomp,
+                score: chain.score,
+            })
+            .collect()
+    } else {
+        vec![]
+    };
     let primary_timer = Instant::now();
-    for (tries, chain) in chains
+    for (tries, (chain_index, chain)) in chains
         .iter_mut()
-        .filter(|chain| !chain.is_supplementary)
+        .enumerate()
+        .filter(|(_, chain)| !chain.is_supplementary)
         .take(mapping_parameters.max_tries)
         .enumerate()
     {
         // Use score-based dropoff: chains are sorted by score.
         let score_dropoff = chain.score / chain_max.score;
 
-        if (tries > 1 && best_edit_distance == 0)
+        if (mapping_parameters.perfect_hit_stop && tries > 1 && best_edit_distance == 0)
             || score_dropoff < mapping_parameters.dropoff_threshold
         {
             break;
@@ -530,6 +570,25 @@ pub fn align_single_end_read(
 
         details.align.add_alignment(&alignment);
 
+        if use_bwa_mapq {
+            let (mlen, blen) = match_and_block_length(&alignment.cigar);
+            summaries.push(AlignmentSummary {
+                contig_id: alignment.contig_id,
+                contig_start: alignment.contig_start,
+                ref_span: alignment.ref_span,
+                is_revcomp: alignment.is_revcomp,
+                query_start: alignment.soft_clip_left,
+                query_end: record.sequence.len() - alignment.soft_clip_right,
+                dp_max: dp_max(&alignment.cigar, &aligner.scores),
+                mlen,
+                blen,
+                chain_score: chain.score,
+                chain_query_start: chain.query_start,
+                chain_query_end: chain.query_end,
+            });
+            summary_chains.push(chain_index);
+        }
+
         if alignment.score >= best_score {
             second_best_score = best_score;
             let mut update_best = false;
@@ -547,6 +606,7 @@ pub fn align_single_end_read(
                 }
             }
             if update_best {
+                best_summary_index = summaries.len().saturating_sub(1);
                 best_score = alignment.score;
                 best_alignment = Some(alignment.clone());
                 best_index = alignments.len();
@@ -569,7 +629,21 @@ pub fn align_single_end_read(
             details,
         );
     };
-    let mapq = (60 * (best_score - second_best_score)).div_ceil(best_score) as u8;
+    let mapq = match mapping_parameters.mapq_model {
+        MapqModel::Strobealign => {
+            (60 * (best_score - second_best_score)).div_ceil(best_score) as u8
+        }
+        MapqModel::Bwa => bwa_mapq(
+            &summaries,
+            best_summary_index,
+            &chain_summaries,
+            Some(summary_chains[best_summary_index]),
+            record.sequence.len(),
+            &aligner.scores,
+            mapping_parameters.min_chain_score,
+            repeat_fraction,
+        ),
+    };
 
     let supplementary = if mapping_parameters.supplementary {
         let supplementary_timer = Instant::now();

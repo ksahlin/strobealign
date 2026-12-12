@@ -33,6 +33,7 @@ use strobealign::io::reads::{
 use strobealign::io::record::{RecordPair, SequenceRecord};
 use strobealign::io::sam::{ReadGroup, SamHeader};
 use strobealign::io::xopen::xopen;
+use strobealign::mapq::MapqModel;
 use strobealign::modes::abundance::{abundances_paired_end_read, abundances_single_end_read};
 use strobealign::modes::align::{
     MappingParameters, SamOutput, align_paired_end_read, align_single_end_read,
@@ -224,6 +225,16 @@ struct Args {
     /// Maximum number of mapping sites to try
     #[arg(short = 'M', default_value_t = MappingParameters::default().max_tries, help_heading = "Search parameters")]
     max_tries: usize,
+
+    /// Mapping quality model for single-end reads: strobealign's own, or
+    /// BWA-MEM/minibwa-style (Phred-scaled score gap with length and identity
+    /// factors)
+    #[arg(long = "mapq-model", value_enum, value_name = "MODEL", default_value_t = MapqModel::default(), help_heading = "Search parameters")]
+    mapq_model: MapqModel,
+
+    /// Do not stop extending chains once a perfect alignment has been found
+    #[arg(long = "no-perfect-stop", hide = true)]
+    no_perfect_stop: bool,
 
     /// Maximum allowed distance (in nucleotides) between filtered seeds.
     /// The lower the value, the more seeds are rescued.
@@ -619,6 +630,9 @@ fn run() -> Result<(), CliError> {
         min_duplication_length: args.min_duplication_length,
         min_duplication_matches: args.min_duplication_matches,
         duplication_band: args.duplication_band,
+        mapq_model: args.mapq_model,
+        perfect_hit_stop: !args.no_perfect_stop,
+        min_chain_score: args.min_chain_score,
     };
 
     let chaining_parameters = ChainingParameters {

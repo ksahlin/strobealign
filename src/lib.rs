@@ -9,6 +9,7 @@ pub mod index;
 pub mod indexer;
 pub mod insertsize;
 pub mod io;
+pub mod mapq;
 pub mod math;
 pub mod mcsstrategy;
 pub mod modes;
