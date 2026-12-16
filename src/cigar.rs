@@ -104,6 +104,10 @@ impl Cigar {
         self.ops.is_empty()
     }
 
+    pub fn len(&self) -> usize {
+        self.ops.len()
+    }
+
     pub fn ops(&self) -> &[OpLen] {
         &self.ops
     }

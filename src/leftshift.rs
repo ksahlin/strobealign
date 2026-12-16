@@ -15,7 +15,7 @@ pub fn left_shift_indels(
     scores: &Scores,
 ) {
     // An ungapped alignment has no indel to shift
-    if !alignment.gapped || alignment.cigar.iter().len() < 3 {
+    if !alignment.gapped || alignment.cigar.len() < 3 {
         return;
     }
 
@@ -94,8 +94,7 @@ fn shifted_indels(
             && (ops[i + 1].op == CigarOperation::Eq || ops[i + 1].op == CigarOperation::X)
         {
             shift = max_left_shift(
-                ops,
-                i,
+                &ops[i],
                 contig,
                 query,
                 ref_pos,
@@ -167,21 +166,20 @@ fn place_indels(ops: &[OpLen], indels: &[(OpLen, usize)]) -> Cigar {
     cigar
 }
 
-/// Returns how far left the indel at `index` can shift. A deletion covers bases of the reference
-/// and an insertion bases of the read, so the comparison stays within the sequence it covers.
+/// Returns how far left `indel` can shift. A deletion covers bases of the reference and
+/// an insertion bases of the read, so the comparison stays within the sequence it covers.
 fn max_left_shift(
-    ops: &[OpLen],
-    index: usize,
+    indel: &OpLen,
     contig: &PackedSeqSlice,
     query: &[u8],
     ref_pos: usize,
     query_pos: usize,
     limit: usize,
 ) -> usize {
-    let len = ops[index].len;
+    let len = indel.len;
     let mut shift = 0;
 
-    if ops[index].op == CigarOperation::Deletion {
+    if indel.op == CigarOperation::Deletion {
         while shift < limit
             && contig.nucleotide_bits(ref_pos - 1 - shift)
                 == contig.nucleotide_bits(ref_pos + len - 1 - shift)
