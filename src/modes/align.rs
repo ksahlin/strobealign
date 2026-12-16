@@ -28,7 +28,7 @@ use crate::io::sam::{
     MREVERSE, MUNMAP, PAIRED, PROPER_PAIR, READ1, READ2, REVERSE, SECONDARY, SUPPLEMENTARY,
     SamRecord, UNMAP,
 };
-use crate::leftshift::left_shift_indels;
+use crate::leftalign::left_align_indels;
 use crate::mcsstrategy::McsStrategy;
 use crate::modes::mapping_quality;
 use crate::read::Read;
@@ -608,7 +608,7 @@ pub fn align_single_end_read(
     );
 
     for report in &mut reported {
-        left_shift_indels(&mut report.alignment, refseq, &read, &aligner.scores);
+        left_align_indels(&mut report.alignment, refseq, &read, &aligner.scores);
     }
 
     let mut sa_tags = build_sa_tags(&reported, refseq, sam_output.cigar_eqx);

@@ -1,3 +1,47 @@
+//! Left-aligning indels
+//!
+//! - When aligning repetitive sequences, there can be multiple optimal alignments that
+//!   differ only in where indels are placed.
+//! - By convention, read aligners should choose the representation that places each
+//!   indel as far left as possible, called left-aligning indels. This is also expected
+//!   by some downstream tools.
+//! - Our piecewise aligner does not necessarily find alignments where indels are
+//!   left-aligned, so we do this in a separate step (in this module).
+//!
+//! The basic algorithm for left-aligning indels (implemented in `max_left_shift`)
+//! repeatedly checks whether the base preceding the inserted or deleted sequence is the
+//! same as the last base of the inserted or deleted sequence. If so, the indel can be
+//! shifted one to the left.
+//!
+//! For example, assume we have this alignment (uppercase letters mark which bases are
+//! compared):
+//!
+//! ```text
+//! ttaGaGtt
+//! ttcg--tt
+//! ```
+//!
+//! The bases are identical, so the indel can be shifted one to the left:
+//!
+//! ```text
+//! ttAgAgtt
+//! ttc--gtt
+//! ```
+//!
+//! This gives the final result where the indel can not be shifted further:
+//!
+//! ```text
+//! tTaGagtt
+//! tt--cgtt
+//! ```
+//!
+//! Some further considerations:
+//!
+//! - If a deletion is shifted to the beginning of the alignment, it needs to be removed
+//!   entirely and the alignment score needs to be recomputed.
+//! - Most of the complexity below arises because we use CIGAR strings to represent
+//!   alignments.
+
 use crate::aligner::Scores;
 use crate::cigar::{Cigar, CigarOperation, OpLen};
 use crate::modes::align::Alignment;
@@ -5,10 +49,13 @@ use crate::packed_seq::PackedSeqSlice;
 use crate::read::Read;
 use crate::refseq::RefSequence;
 
-/// Writes every indel at its leftmost position, giving the same insertion or deletion the same
-/// position in every read carrying it. An indel is shifted left for as long as it keeps covering
-/// the same sequence.
-pub fn left_shift_indels(
+/// Shifts every indel of the alignment to its leftmost position, updating the CIGAR, the
+/// score and, if a leading deletion is dropped, the alignment start. An indel is shifted
+/// for as long as it keeps covering the same sequence.
+///
+/// Running this on every alignment keeps indel placement consistent across them, so the
+/// same indel gets the same position in every read carrying it.
+pub fn left_align_indels(
     alignment: &mut Alignment,
     refseq: &RefSequence,
     read: &Read,
@@ -227,7 +274,7 @@ mod test {
         };
 
         let read = Read::new(b"AAACGTACGTA");
-        left_shift_indels(&mut alignment, &refseq, &read, &Scores::default());
+        left_align_indels(&mut alignment, &refseq, &read, &Scores::default());
 
         assert_eq!(alignment.cigar.to_string(), "11=");
         assert_eq!(alignment.contig_start, 1);
@@ -237,7 +284,7 @@ mod test {
     }
 
     #[test]
-    fn neighbouring_deletions_merge() {
+    fn neighbouring_deletions_are_merged() {
         let refseq = RefSequence::new(
             PackedSeq::from_slice(b"ACGATTTTGCAT"),
             vec![0],
@@ -261,7 +308,7 @@ mod test {
         };
 
         let read = Read::new(b"ACGATTGCAT");
-        left_shift_indels(&mut alignment, &refseq, &read, &Scores::default());
+        left_align_indels(&mut alignment, &refseq, &read, &Scores::default());
 
         assert_eq!(alignment.cigar.to_string(), "4=2D6=");
         assert_eq!(alignment.contig_start, 0);
