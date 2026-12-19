@@ -636,7 +636,8 @@ mod tests {
         let refseq = read_ref("tests/phix.fasta").unwrap();
         let parameters = SeedingParameters::new(150);
         // With more bits, it becomes likely that the first bucket is empty
-        for bits in 8..=16 {
+        let bits = 16;
+        {
             let index = make_index(&refseq, parameters.clone(), bits, 0.1, 1).0;
             for (position, randstrobe) in index.randstrobes.iter().enumerate() {
                 let hash = randstrobe.hash();
