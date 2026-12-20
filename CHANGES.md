@@ -28,6 +28,8 @@
 * #702: Left-align indels in single-end alignments.
 * #691: Parallelize indexing better by working on 4 Mbp chunks instead of full
   contigs. 
+* #703: For single-end alignments, collapse groups of indels that create
+  staircases or detours. Can be disabled with `--no-collapse`.
 
 ## v0.20.0 (2026-11-06)
 
