@@ -608,6 +608,7 @@ pub fn align_single_end_read(
                 refseq,
                 &read,
                 &aligner.scores,
+                &mut details.align,
             );
         }
     }

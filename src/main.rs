@@ -988,6 +988,10 @@ fn print_statistics(
         details.align.mate_rescue
     );
     debug!(
+        "Indel groups collapsed:                   {:12}",
+        details.align.collapsed_indel_groups
+    );
+    debug!(
         "Insertions re-aligned for duplications:   {:12}",
         details.align.duplication_candidates
     );

@@ -57,6 +57,7 @@ use std::ops::Range;
 
 use crate::aligner::Scores;
 use crate::cigar::{Cigar, CigarOperation, OpLen, query_ref_len};
+use crate::details::AlignmentDetails;
 use crate::duplications::query_ref_span;
 use crate::modes::align::Alignment;
 use crate::packed_seq::PackedSeqSlice;
@@ -82,7 +83,13 @@ const COLLAPSE_GAP_OPEN_FACTOR: u8 = 2;
 /// Collapses groups of nearby indels into single indels. Updates the
 /// alignment's score, edit distance, reference span and start position if any
 /// groups of indels were collapsed.
-pub fn collapse(alignment: &mut Alignment, refseq: &RefSequence, read: &Read, scores: &Scores) {
+pub fn collapse(
+    alignment: &mut Alignment,
+    refseq: &RefSequence,
+    read: &Read,
+    scores: &Scores,
+    details: &mut AlignmentDetails,
+) {
     if !alignment.gapped || alignment.cigar.ops().len() < 3 {
         return;
     }
@@ -104,11 +111,12 @@ pub fn collapse(alignment: &mut Alignment, refseq: &RefSequence, read: &Read, sc
     let mut collapsed = collapse_pass(alignment, &contig, query, &run_scores, true);
     //  The second pass can mix insertions and deletions, to collapse multiple
     //  different events in one, it uses the regular scores.
-    collapsed |= collapse_pass(alignment, &contig, query, scores, false);
+    collapsed += collapse_pass(alignment, &contig, query, scores, false);
 
-    if !collapsed {
+    if collapsed == 0 {
         return;
     }
+    details.collapsed_indel_groups += collapsed;
 
     let unclipped_ends =
         (alignment.soft_clip_left == 0) as u32 + (alignment.soft_clip_right == 0) as u32;
@@ -119,7 +127,7 @@ pub fn collapse(alignment: &mut Alignment, refseq: &RefSequence, read: &Read, sc
 }
 
 /// Attempts to collapse each group of indels into a single indel using the
-/// given scoring scheme. Returns whether any groups of indels were collapsed.
+/// given scoring scheme. Returns how many groups were collapsed.
 ///
 /// `same_type` decides whether a group holds only indels of the same type
 /// (`I` is not grouped with `D`)
@@ -129,12 +137,13 @@ fn collapse_pass(
     query: &[u8],
     scores: &Scores,
     same_type: bool,
-) -> bool {
+) -> usize {
     let ops = alignment.cigar.ops();
 
     let mut collapsed = Cigar::new();
     // How many ops have been copied or replaced so far
     let mut copied = 0;
+    let mut groups_collapsed = 0;
 
     for group in indel_groups(alignment, same_type) {
         if group.ops.len() < 2 || group.reference.len() > MAX_GROUP_SPAN {
@@ -151,18 +160,19 @@ fn collapse_pass(
         collapsed.extend_from_slice(&ops[copied..group.ops.start]);
         collapsed.extend(&replacement);
         copied = group.ops.end;
+        groups_collapsed += 1;
     }
 
     // A replaced group always ends past the first op, so `copied` is only 0
     // if nothing was replaced
     if copied == 0 {
-        return false;
+        return 0;
     }
 
     collapsed.extend_from_slice(&ops[copied..]);
     alignment.cigar = collapsed;
 
-    true
+    groups_collapsed
 }
 
 /// A group of nearby indels and the alignment regions they cover.
