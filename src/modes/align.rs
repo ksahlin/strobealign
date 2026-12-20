@@ -602,8 +602,13 @@ pub fn align_single_end_read(
     reported.extend(supplementary);
 
     if mapping_parameters.collapse {
-        for report in &mut reported {
-            collapse(&mut report.alignment, refseq, &read, &aligner.scores);
+        for alignment_with_mapq in &mut reported {
+            collapse(
+                &mut alignment_with_mapq.alignment,
+                refseq,
+                &read,
+                &aligner.scores,
+            );
         }
     }
 
@@ -616,8 +621,13 @@ pub fn align_single_end_read(
         &mut details.align,
     );
 
-    for report in &mut reported {
-        left_align_indels(&mut report.alignment, refseq, &read, &aligner.scores);
+    for alignment_with_mapq in &mut reported {
+        left_align_indels(
+            &mut alignment_with_mapq.alignment,
+            refseq,
+            &read,
+            &aligner.scores,
+        );
     }
 
     let mut sa_tags = build_sa_tags(&reported, refseq, sam_output.cigar_eqx);

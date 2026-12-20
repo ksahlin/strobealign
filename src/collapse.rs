@@ -1,3 +1,59 @@
+//! Collapsing groups of nearby indels
+//!
+//! - The piecewise aligner sometimes represents one large indel as a staircase:
+//!   a series of smaller indels of the same type with short matching regions
+//!   between them. Chains with spurious anchors are one source of these, since
+//!   the alignment is forced through them. Another source is the scores used
+//!   for extension.
+//! - The aligner can also take a detour around a region, using a deletion and
+//!   an insertion where a single event, or none at all, explains it.
+//! - An SV caller reads the indels of a CIGAR as signatures, so staircases and
+//!   detours create many signatures of poor quality where a single event
+//!   should describe the region.
+//! - A two level gap cost would prevent some of these during alignment, but it
+//!   costs more at runtime, and it would not prevent the ones that come from
+//!   the anchors a chain is built on, or every pattern below. We collapse
+//!   indels after piecewise extension instead.
+//!
+//! We run two passes over the alignment. The first one groups only indels of
+//! the same type and scores with a gap open penalty of `COLLAPSE_GAP_OPEN`
+//! instead of the aligner's, because with the normal penalty the staircase
+//! almost always scores better than the single indel it came from. A staircase
+//! of deletions such as
+//!
+//! ```text
+//! 80= 30D 40= 30D 70=
+//! ```
+//!
+//! becomes one deletion spanning the whole group:
+//!
+//! ```text
+//! 80= 60D 110=
+//! ```
+//!
+//! The second pass runs with the regular scores and can group insertions
+//! together with deletions, which cancels the detours. Here the insertion only
+//! partially cancels the deletion,
+//!
+//! ```text
+//! 80= 50D 30= 20I 90=
+//! ```
+//!
+//! and what is left is a single deletion of the net length:
+//!
+//! ```text
+//! 80= 30D 140=
+//! ```
+//!
+//! Where the gap ends up inside the group is whatever position gives the fewest
+//! mismatches, the leftmost one when several tie, as in both examples above.
+//! The bases around it are compared again, so a region that was `=` can come
+//! back as a mix of `=` and `X`.
+//!
+//! A group is replaced only if the single indel scores better than the
+//! operations it replaces, so a region that really does hold several events
+//! keeps them.
+
 use std::ops::Range;
 
 use crate::aligner::Scores;
@@ -66,23 +122,22 @@ pub fn collapse(alignment: &mut Alignment, refseq: &RefSequence, read: &Read, sc
 /// Attempts to collapse each group of indels into a single indel using the
 /// given scoring scheme. Returns whether any groups of indels were collapsed.
 ///
-/// `same_direction` decides if groups include only indels of the same type
-/// (`I` will not be grouped with `D`)
+/// `same_type` decides whether a group holds only indels of the same type
+/// (`I` is not grouped with `D`)
 fn collapse_pass(
     alignment: &mut Alignment,
     contig: &PackedSeqSlice,
     query: &[u8],
     scores: &Scores,
-    same_direction: bool,
+    same_type: bool,
 ) -> bool {
-    let groups = indel_groups(alignment, same_direction);
     let ops = alignment.cigar.ops();
 
     let mut collapsed = Cigar::new();
     // How many ops have been copied or replaced so far
     let mut copied = 0;
 
-    for group in groups {
+    for group in indel_groups(alignment, same_type) {
         if group.ops.len() < 2 || group.reference.len() > MAX_GROUP_SPAN {
             continue;
         }
@@ -128,9 +183,9 @@ struct IndelGroup {
 /// the group if it is within `MAX_DISTANCE` reference bases, otherwise it
 /// starts a new group. Groups with only one indel are also returned.
 ///
-/// `same_direction` decides if groups include only indels of the same type
-/// (`I` will not be grouped with `D`)
-fn indel_groups(alignment: &Alignment, same_direction: bool) -> Vec<IndelGroup> {
+/// `same_type` decides whether a group holds only indels of the same type
+/// (`I` is not grouped with `D`)
+fn indel_groups(alignment: &Alignment, same_type: bool) -> Vec<IndelGroup> {
     let mut ref_pos = alignment.contig_start;
     let mut query_pos = alignment.soft_clip_left;
 
@@ -156,7 +211,7 @@ fn indel_groups(alignment: &Alignment, same_direction: bool) -> Vec<IndelGroup> 
         }
 
         // `distance` is below the limit only once a group is open
-        if distance <= MAX_DISTANCE && (!same_direction || groups.last().unwrap().last_op == op) {
+        if distance <= MAX_DISTANCE && (!same_type || groups.last().unwrap().last_op == op) {
             let group = groups.last_mut().unwrap();
             group.ops.end = i + 1;
             group.reference.end = ref_pos;
@@ -206,24 +261,28 @@ fn collapse_group(ops: &[OpLen], reference: &[u8], query: &[u8], scores: &Scores
     }
 }
 
-/// Finds the best position for the indel in the region, one that minimizes
-/// mismatches. Ties go to the leftmost position.
+/// Finds where to put the gap within the region, as an offset into the shorter
+/// of the two sequences. The collapsed alignment compares `offset` bases on the
+/// left of the gap, then takes the gap, then compares what follows it, so every
+/// offset gives a different number of mismatches. Returns the offset with the
+/// fewest, the leftmost one on ties.
+///
+/// `deletion` and `insertion` are the gap lengths, only one of them is non-zero.
 fn best_indel_position(reference: &[u8], query: &[u8], deletion: usize, insertion: usize) -> usize {
     let matched = reference.len().min(query.len());
 
-    // Sweep the region from left to right, tracking how the number of
-    // mismatches changes as the indel moves, and keep the position with the
-    // fewest.
+    // Rather than counting the mismatches of every offset, we sweep from left
+    // to right and track how the count changes relative to an offset of 0.
     let mut difference = 0;
     let mut best_difference = 0;
     let mut best_offset = 0;
 
     for i in 0..matched {
-        // Base pair added on the left of the indel
+        // Moving the gap one to the right adds this comparison on its left
         if query[i] != reference[i] {
             difference += 1;
         }
-        // and the base pair dropped on its right
+        // and drops this one on its right
         if query[i + insertion] != reference[i + deletion] {
             difference -= 1;
         }
