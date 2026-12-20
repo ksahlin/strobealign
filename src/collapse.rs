@@ -16,10 +16,9 @@
 //!   indels after piecewise extension instead.
 //!
 //! We run two passes over the alignment. The first one groups only indels of
-//! the same type and scores with a gap open penalty of `COLLAPSE_GAP_OPEN`
-//! instead of the aligner's, because with the normal penalty the staircase
-//! almost always scores better than the single indel it came from. A staircase
-//! of deletions such as
+//! the same type and scores with a multiple of the aligner's gap open penalty,
+//! because with the regular penalty the staircase almost always scores better
+//! than the single indel it came from. A staircase of deletions such as
 //!
 //! ```text
 //! 80= 30D 40= 30D 70=
@@ -75,10 +74,10 @@ const MAX_DISTANCE: usize = 500;
 /// the amount of sequence that needs to be re-aligned.
 const MAX_GROUP_SPAN: usize = 20_000;
 
-/// Gap open penalty used when evaluating indel collapsing instead of the
-/// aligner's default penalty. A higher penalty makes merging multiple indels
-/// more favorable by increasing the cost of keeping them as separate gaps.
-const COLLAPSE_GAP_OPEN: u8 = 24;
+/// Factor applied to the aligner's gap open penalty when evaluating the first
+/// collapse pass. A higher penalty makes merging multiple indels more
+/// favorable by increasing the cost of keeping them as separate gaps.
+const COLLAPSE_GAP_OPEN_FACTOR: u8 = 2;
 
 /// Collapses groups of nearby indels into single indels. Updates the
 /// alignment's score, edit distance, reference span and start position if any
@@ -96,15 +95,15 @@ pub fn collapse(alignment: &mut Alignment, refseq: &RefSequence, read: &Read, sc
     let contig = refseq.contig(alignment.contig_id);
 
     let run_scores = Scores {
-        gap_open: COLLAPSE_GAP_OPEN,
+        gap_open: scores.gap_open.saturating_mul(COLLAPSE_GAP_OPEN_FACTOR),
         ..*scores
     };
 
     // The first pass collapse only indels of the same type into one large
-    // indel, it uses `COLLAPSE_GAP_OPEN`.
+    // indel, it uses the increased gap open penalty.
     let mut collapsed = collapse_pass(alignment, &contig, query, &run_scores, true);
     //  The second pass can mix insertions and deletions, to collapse multiple
-    //  different events in one, it uses the aligner's scores.
+    //  different events in one, it uses the regular scores.
     collapsed |= collapse_pass(alignment, &contig, query, scores, false);
 
     if !collapsed {
@@ -174,8 +173,6 @@ struct IndelGroup {
     reference: Range<usize>,
     /// Read interval covered by the group
     query: Range<usize>,
-    /// Type of the last indel added to the group
-    last_op: CigarOperation,
 }
 
 /// Collects the groups of indels that are candidates for collapsing. An indel
@@ -189,9 +186,12 @@ fn indel_groups(alignment: &Alignment, same_type: bool) -> Vec<IndelGroup> {
     let mut ref_pos = alignment.contig_start;
     let mut query_pos = alignment.soft_clip_left;
 
-    // Reference bases since the last large indel. Starts at the maximum so
-    // that the first indel always starts a new group.
-    let mut distance = usize::MAX;
+    // Reference bases since the last large indel, only meaningful while a
+    // group is open
+    let mut distance = 0;
+    // Type of the last indel added to the open group, None while no group is
+    // open
+    let mut last_op: Option<CigarOperation> = None;
 
     let mut groups: Vec<IndelGroup> = Vec::new();
     for (i, &OpLen { op, len }) in alignment.cigar.ops().iter().enumerate() {
@@ -206,26 +206,24 @@ fn indel_groups(alignment: &Alignment, same_type: bool) -> Vec<IndelGroup> {
         if (op != CigarOperation::Insertion && op != CigarOperation::Deletion)
             || len < MIN_INDEL_LENGTH
         {
-            distance = distance.saturating_add(ref_len);
+            distance += ref_len;
             continue;
         }
 
-        // `distance` is below the limit only once a group is open
-        if distance <= MAX_DISTANCE && (!same_type || groups.last().unwrap().last_op == op) {
+        if last_op.is_some_and(|last| distance <= MAX_DISTANCE && (!same_type || last == op)) {
             let group = groups.last_mut().unwrap();
             group.ops.end = i + 1;
             group.reference.end = ref_pos;
             group.query.end = query_pos;
-            group.last_op = op;
         } else {
             groups.push(IndelGroup {
                 ops: i..i + 1,
                 reference: ref_start..ref_pos,
                 query: query_start..query_pos,
-                last_op: op,
             });
         }
 
+        last_op = Some(op);
         distance = 0;
     }
 
@@ -241,12 +239,11 @@ fn collapse_group(ops: &[OpLen], reference: &[u8], query: &[u8], scores: &Scores
     let offset = best_indel_position(reference, query, deletion, insertion);
 
     let mut collapsed = Cigar::new();
-    push_comparison(&mut collapsed, &reference[..offset], &query[..offset]);
+    collapsed.push_comparison(&reference[..offset], &query[..offset]);
     // Only one of the two is a real gap, the other has a length of 0
     collapsed.push(CigarOperation::Deletion, deletion);
     collapsed.push(CigarOperation::Insertion, insertion);
-    push_comparison(
-        &mut collapsed,
+    collapsed.push_comparison(
         &reference[offset + deletion..],
         &query[offset + insertion..],
     );
@@ -294,17 +291,4 @@ fn best_indel_position(reference: &[u8], query: &[u8], deletion: usize, insertio
     }
 
     best_offset
-}
-
-/// Pushes one `=` or `X` per base of two sequences of equal length.
-fn push_comparison(cigar: &mut Cigar, reference: &[u8], query: &[u8]) {
-    debug_assert_eq!(reference.len(), query.len());
-
-    for i in 0..reference.len() {
-        if query[i] == reference[i] {
-            cigar.push(CigarOperation::Eq, 1);
-        } else {
-            cigar.push(CigarOperation::X, 1);
-        }
-    }
 }

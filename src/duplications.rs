@@ -324,11 +324,7 @@ fn find_multi_copy_duplication(
 
     // Head copy, deletions trimmed at its end
     let mut cigar = first.clone();
-    if let Some(last_op) = cigar.last()
-        && last_op.op == CigarOperation::Deletion
-    {
-        cigar.pop();
-    }
+    cigar.trim_trailing_deletion();
     let (mut query_start, _) = query_ref_span(&cigar);
     let head = DuplicatedCopy {
         contig_start: ref_pos,
@@ -340,19 +336,8 @@ fn find_multi_copy_duplication(
     let mut inner = Vec::with_capacity(inner_cigars.len());
     for copy_cigar in inner_cigars {
         let mut cigar = copy_cigar.clone();
-        if let Some(last_op) = cigar.last()
-            && last_op.op == CigarOperation::Deletion
-        {
-            cigar.pop();
-        }
-
-        let mut ref_skip = 0;
-        if let Some(first_op) = cigar.first()
-            && first_op.op == CigarOperation::Deletion
-        {
-            cigar.pop_front();
-            ref_skip = first_op.len;
-        }
+        cigar.trim_trailing_deletion();
+        let ref_skip = cigar.trim_leading_deletion();
 
         if cigar.is_empty() {
             continue;
@@ -376,13 +361,7 @@ fn find_multi_copy_duplication(
 
     // Tail copy, deletions trimmed at its front
     let mut cigar = last.clone();
-    let mut ref_skip = 0;
-    if let Some(first_op) = cigar.first()
-        && first_op.op == CigarOperation::Deletion
-    {
-        cigar.pop_front();
-        ref_skip = first_op.len;
-    }
+    let ref_skip = cigar.trim_leading_deletion();
     let tail = DuplicatedCopy {
         contig_start: unit_start + ref_skip,
         query_start,
