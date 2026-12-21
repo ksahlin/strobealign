@@ -24,7 +24,6 @@ pub fn make_index(
     filter_fraction: f64,
     n_threads: usize,
 ) -> (StrobemerIndex, IndexCreationStatistics) {
-    let mut stats = IndexCreationStatistics::default();
     let estimated_number_of_randstrobes = parameters.syncmer.estimate_number_of_syncmers(refseq);
     let total_length: usize = refseq.total_length();
     let memory_bytes: usize = total_length / 4  // 2 bits per nucleotide
@@ -73,7 +72,6 @@ pub fn make_index(
     {}
     randstrobes.shrink_to_fit();
     let total_randstrobes = randstrobes.len();
-    stats.tot_strobemer_count = total_randstrobes as u64;
 
     trace!(
         "  Estimated number of randstrobes vs actual: {:.6}",
@@ -83,15 +81,11 @@ pub fn make_index(
     let timer = Instant::now();
     debug!("  Generating hash table index ...");
 
-    let (bucket_starts, strobemer_counts) = make_bucket_starts_and_strobemer_counts(&randstrobes, bits);
-
-    stats.tot_occur_once = strobemer_counts[1] as u64;
-    stats.tot_mid_ab = strobemer_counts[2..=100].iter().sum::<usize>() as u64;
-    stats.tot_high_ab = strobemer_counts[101..].iter().sum::<usize>() as u64;
+    let (bucket_starts, strobemer_counts) =
+        make_bucket_starts_and_strobemer_counts(&randstrobes, bits);
 
     let unique_mers = strobemer_counts.iter().sum::<usize>();
     let index_cutoff = (unique_mers as f64 * filter_fraction) as usize;
-    stats.index_cutoff = index_cutoff;
 
     let mut total = 0;
     let mut filter_cutoff = 1;
@@ -113,19 +107,25 @@ pub fn make_index(
         100, // limit upper cutoff for normal NAM finding - use rescue mode instead
     );
     debug!("    Took {:.2} s", timer.elapsed().as_secs_f64());
-    stats.distinct_strobemers = unique_mers as u64;
 
-    (
-        StrobemerIndex::new(
-            parameters,
-            bits,
-            filter_cutoff,
-            randstrobes,
-            bucket_starts,
-            refseq.starts.clone(),
-        ),
-        stats,
-    )
+    let index = StrobemerIndex::new(
+        parameters,
+        bits,
+        filter_cutoff,
+        randstrobes,
+        bucket_starts,
+        refseq.starts.clone(),
+    );
+    let stats = IndexCreationStatistics {
+        tot_strobemer_count: total_randstrobes as u64,
+        tot_occur_once: strobemer_counts[1] as u64,
+        tot_mid_ab: strobemer_counts[2..=100].iter().sum::<usize>() as u64,
+        tot_high_ab: strobemer_counts[101..].iter().sum::<usize>() as u64,
+        index_cutoff,
+        distinct_strobemers: unique_mers as u64,
+    };
+
+    (index, stats)
 }
 
 /// Contigs are split into segments of this length so that randstrobes for
@@ -285,7 +285,10 @@ fn contig_segments(
     segments
 }
 
-fn make_bucket_starts_and_strobemer_counts(randstrobes: &[RefRandstrobe], bits: u8) -> (Vec<usize>, [usize; 1001]) {
+fn make_bucket_starts_and_strobemer_counts(
+    randstrobes: &[RefRandstrobe],
+    bits: u8,
+) -> (Vec<usize>, [usize; 1001]) {
     let mut bucket_starts = Vec::with_capacity((1usize << bits) + 1);
 
     let mut prev_hash: RandstrobeHash = if randstrobes.is_empty() {
