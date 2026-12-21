@@ -83,46 +83,7 @@ pub fn make_index(
     let timer = Instant::now();
     debug!("  Generating hash table index ...");
 
-    let mut bucket_starts = Vec::with_capacity((1usize << bits) + 1);
-
-    let mut prev_hash: RandstrobeHash = if randstrobes.is_empty() {
-        0
-    } else {
-        randstrobes[0].hash()
-    };
-    let mut count = 1;
-
-    if !randstrobes.is_empty() {
-        let first_hash_n = prev_hash >> (64 - bits);
-        bucket_starts.resize(first_hash_n as usize + 1, 0);
-    }
-
-    // strobemer_counts[i] is how many strobemers occur i times,
-    // except that `strobemer_counts[1000]` is how many strobemers occur
-    // 1000 times *or more*.
-    let mut strobemer_counts = [0usize; 1001];
-    #[allow(clippy::needless_range_loop)]
-    for position in 1..randstrobes.len() {
-        let cur_hash = randstrobes[position].hash();
-        if cur_hash == prev_hash {
-            count += 1;
-            continue;
-        }
-        strobemer_counts[count.min(strobemer_counts.len() - 1)] += 1;
-        count = 1;
-        let cur_hash_n = cur_hash >> (64 - bits);
-        while bucket_starts.len() <= cur_hash_n as usize {
-            bucket_starts.push(position as BucketIndex);
-        }
-        prev_hash = cur_hash;
-    }
-    // wrap up last entry
-    if !randstrobes.is_empty() {
-        strobemer_counts[count.min(strobemer_counts.len() - 1)] += 1;
-    }
-    while bucket_starts.len() < ((1usize << bits) + 1) {
-        bucket_starts.push(randstrobes.len() as BucketIndex);
-    }
+    let (bucket_starts, strobemer_counts) = make_bucket_starts_and_strobemer_counts(&randstrobes, bits);
 
     stats.tot_occur_once = strobemer_counts[1] as u64;
     stats.tot_mid_ab = strobemer_counts[2..=100].iter().sum::<usize>() as u64;
@@ -322,6 +283,51 @@ fn contig_segments(
     }
 
     segments
+}
+
+fn make_bucket_starts_and_strobemer_counts(randstrobes: &[RefRandstrobe], bits: u8) -> (Vec<usize>, [usize; 1001]) {
+    let mut bucket_starts = Vec::with_capacity((1usize << bits) + 1);
+
+    let mut prev_hash: RandstrobeHash = if randstrobes.is_empty() {
+        0
+    } else {
+        randstrobes[0].hash()
+    };
+    let mut count = 1;
+
+    if !randstrobes.is_empty() {
+        let first_hash_n = prev_hash >> (64 - bits);
+        bucket_starts.resize(first_hash_n as usize + 1, 0);
+    }
+
+    // strobemer_counts[i] is how many strobemers occur i times,
+    // except that `strobemer_counts[1000]` is how many strobemers occur
+    // 1000 times *or more*.
+    let mut strobemer_counts = [0usize; 1001];
+    #[allow(clippy::needless_range_loop)]
+    for position in 1..randstrobes.len() {
+        let cur_hash = randstrobes[position].hash();
+        if cur_hash == prev_hash {
+            count += 1;
+            continue;
+        }
+        strobemer_counts[count.min(strobemer_counts.len() - 1)] += 1;
+        count = 1;
+        let cur_hash_n = cur_hash >> (64 - bits);
+        while bucket_starts.len() <= cur_hash_n as usize {
+            bucket_starts.push(position as BucketIndex);
+        }
+        prev_hash = cur_hash;
+    }
+    // wrap up last entry
+    if !randstrobes.is_empty() {
+        strobemer_counts[count.min(strobemer_counts.len() - 1)] += 1;
+    }
+    while bucket_starts.len() < ((1usize << bits) + 1) {
+        bucket_starts.push(randstrobes.len() as BucketIndex);
+    }
+
+    (bucket_starts, strobemer_counts)
 }
 
 fn make_randstrobe_iter<S: SeqAccess>(
