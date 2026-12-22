@@ -127,6 +127,19 @@ impl Cigar {
         self.ops.push(OpLen { op, len });
     }
 
+    /// Pushes one `=` or `X` per base of two sequences of equal length.
+    pub fn push_comparison(&mut self, reference: &[u8], query: &[u8]) {
+        debug_assert_eq!(reference.len(), query.len());
+
+        for i in 0..reference.len() {
+            if query[i] == reference[i] {
+                self.push(CigarOperation::Eq, 1);
+            } else {
+                self.push(CigarOperation::X, 1);
+            }
+        }
+    }
+
     pub fn first(&self) -> Option<OpLen> {
         self.ops.first().copied()
     }
@@ -145,6 +158,36 @@ impl Cigar {
 
     pub fn pop(&mut self) -> Option<OpLen> {
         self.ops.pop()
+    }
+
+    /// Removes a leading deletion, if there is one, and returns the number of
+    /// reference bases it covered.
+    pub fn trim_leading_deletion(&mut self) -> usize {
+        if let Some(OpLen {
+            op: CigarOperation::Deletion,
+            len,
+        }) = self.first()
+        {
+            self.pop_front();
+            len
+        } else {
+            0
+        }
+    }
+
+    /// Removes a trailing deletion, if there is one, and returns the number of
+    /// reference bases it covered.
+    pub fn trim_trailing_deletion(&mut self) -> usize {
+        if let Some(OpLen {
+            op: CigarOperation::Deletion,
+            len,
+        }) = self.last()
+        {
+            self.pop();
+            len
+        } else {
+            0
+        }
     }
 
     /// Return a new Cigar that uses M operations instead of =/X
@@ -173,10 +216,15 @@ impl Cigar {
     }
 
     pub fn extend(&mut self, other: &Cigar) {
-        // TODO use push only for first, then extend
-        for oplen in &other.ops {
-            self.push(oplen.op, oplen.len)
-        }
+        self.extend_from_slice(&other.ops);
+    }
+
+    pub fn extend_from_slice(&mut self, ops: &[OpLen]) {
+        let Some((first, rest)) = ops.split_first() else {
+            return;
+        };
+        self.push(first.op, first.len);
+        self.ops.extend_from_slice(rest);
     }
 
     /// Return edit distance. Assumes =/X is used - M operations are not counted!
@@ -260,15 +308,9 @@ impl Cigar {
             let (op, len) = (oplen.op, oplen.len);
             match op {
                 CigarOperation::Match => {
-                    for _ in 0..len {
-                        if query[q_i] == refseq[r_i] {
-                            cigar.push(CigarOperation::Eq, 1);
-                        } else {
-                            cigar.push(CigarOperation::X, 1);
-                        }
-                        q_i += 1;
-                        r_i += 1;
-                    }
+                    cigar.push_comparison(&refseq[r_i..r_i + len], &query[q_i..q_i + len]);
+                    q_i += len;
+                    r_i += len;
                 }
                 CigarOperation::Insertion | CigarOperation::Softclip => {
                     cigar.push(op, len);

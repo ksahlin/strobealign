@@ -77,6 +77,9 @@ pub struct AlignmentDetails {
     /// No. of extra copies over all duplications
     pub duplication_copies: usize,
 
+    /// No. of indel groups replaced by a single indel
+    pub collapsed_indel_groups: usize,
+
     /// No. of chains beside a primary that fit a variant pattern and were kept as candidates
     pub supplementary_candidates: usize,
 
@@ -105,6 +108,7 @@ impl ops::AddAssign<AlignmentDetails> for AlignmentDetails {
         self.duplications += rhs.duplications;
         self.multi_copy_duplications += rhs.multi_copy_duplications;
         self.duplication_copies += rhs.duplication_copies;
+        self.collapsed_indel_groups += rhs.collapsed_indel_groups;
         self.supplementary_candidates += rhs.supplementary_candidates;
         self.supplementary_extended += rhs.supplementary_extended;
         self.supplementary += rhs.supplementary;

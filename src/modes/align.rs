@@ -18,6 +18,7 @@ use crate::aligner::{AlignmentInfo, hamming_align, hamming_distance};
 use crate::chain::Chain;
 use crate::chainer::Anchor;
 use crate::cigar::{Cigar, CigarOperation};
+use crate::collapse::collapse;
 use crate::details::{AlignmentDetails, ChainDetails, Details};
 use crate::duplications::split_duplications;
 use crate::hit::HitsDetails;
@@ -57,6 +58,7 @@ pub struct MappingParameters {
     pub min_duplication_matches: f32,
     pub min_repeat_unit_length: usize,
     pub duplication_band: usize,
+    pub collapse: bool,
 }
 
 impl Default for MappingParameters {
@@ -78,6 +80,7 @@ impl Default for MappingParameters {
             min_duplication_matches: 0.5,
             min_repeat_unit_length: 20,
             duplication_band: 20,
+            collapse: true,
         }
     }
 }
@@ -598,6 +601,18 @@ pub fn align_single_end_read(
     }];
     reported.extend(supplementary);
 
+    if mapping_parameters.collapse {
+        for alignment_with_mapq in &mut reported {
+            collapse(
+                &mut alignment_with_mapq.alignment,
+                refseq,
+                &read,
+                &aligner.scores,
+                &mut details.align,
+            );
+        }
+    }
+
     let mut reported = split_duplications(
         aligner,
         refseq,
@@ -607,8 +622,13 @@ pub fn align_single_end_read(
         &mut details.align,
     );
 
-    for report in &mut reported {
-        left_align_indels(&mut report.alignment, refseq, &read, &aligner.scores);
+    for alignment_with_mapq in &mut reported {
+        left_align_indels(
+            &mut alignment_with_mapq.alignment,
+            refseq,
+            &read,
+            &aligner.scores,
+        );
     }
 
     let mut sa_tags = build_sa_tags(&reported, refseq, sam_output.cigar_eqx);
