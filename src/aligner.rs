@@ -44,6 +44,29 @@ impl Scores {
             })
             .sum()
     }
+
+    /// Returns the highest running score along the alignment. 
+    /// Operations other than =, X, I and D are ignored. Used for MAPQ computation.
+    pub fn max_running_score(&self, cigar: &Cigar) -> i32 {
+        let mut score = 0i32;
+        let mut max = 0i32;
+        for OpLen { op, len } in cigar.iter() {
+            let len = len as i32;
+            match op {
+                CigarOperation::Eq => {
+                    score += self.match_ as i32 * len;
+                    max = max.max(score);
+                }
+                CigarOperation::X => score -= self.mismatch as i32 * len,
+                CigarOperation::Insertion | CigarOperation::Deletion => {
+                    score -= self.gap_open as i32 + (len - 1) * self.gap_extend as i32
+                }
+                _ => {}
+            }
+            score = score.max(0);
+        }
+        max
+    }
 }
 
 #[derive(Debug)]
@@ -399,6 +422,26 @@ mod test {
         let cigar: Cigar = "10X100=52D5=".parse().unwrap();
 
         assert_eq!(scores.score(&cigar), 67);
+    }
+
+    #[test]
+    fn max_running_score_of_example_alignment() {
+        let cigar: Cigar = "10=1X8=1I6=1D11=".parse().unwrap();
+        // running score: 20, 12, 28, 16, 28, 16, 38
+        assert_eq!(Scores::default().max_running_score(&cigar), 38);
+    }
+
+    #[test]
+    fn max_running_score_resets_at_zero() {
+        let cigar: Cigar = "1=3X5=".parse().unwrap();
+        assert_eq!(Scores::default().max_running_score(&cigar), 10);
+    }
+
+    #[test]
+    fn max_running_score_charges_gap_open_plus_extensions() {
+        let cigar: Cigar = "20=5D20=".parse().unwrap();
+        // 40 − (12 + 4) + 40
+        assert_eq!(Scores::default().max_running_score(&cigar), 64);
     }
 
     #[test]

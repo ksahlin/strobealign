@@ -71,6 +71,17 @@ impl HitsDetails {
         self.partial_filtered + self.full_filtered
     }
 
+    /// Returns the fraction of seed lookups that were filtered as repetitive
+    /// (0 if there were none)
+    pub fn filtered_fraction(&self) -> f64 {
+        let total = self.total_hits();
+        if total == 0 {
+            0.0
+        } else {
+            self.total_filtered() as f64 / total as f64
+        }
+    }
+
     pub fn total_found(&self) -> usize {
         self.full_found + self.partial_found
     }

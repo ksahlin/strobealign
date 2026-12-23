@@ -250,6 +250,25 @@ impl Cigar {
             .sum()
     }
 
+    /// Returns the number of alignment columns, that is, of all =, X, M, I and D
+    /// operations (soft and hard clips are not counted)
+    pub fn alignment_columns(&self) -> usize {
+        self.ops
+            .iter()
+            .filter(|op_len| {
+                matches!(
+                    op_len.op,
+                    CigarOperation::Eq
+                        | CigarOperation::X
+                        | CigarOperation::Match
+                        | CigarOperation::Insertion
+                        | CigarOperation::Deletion
+                )
+            })
+            .map(|op_len| op_len.len)
+            .sum()
+    }
+
     /// Returns the two halves of the CIGAR on either side of `bound`, a reference offset
     /// counted from the start of the CIGAR.
     pub fn split_at(&self, bound: usize) -> (Cigar, Cigar) {
@@ -394,6 +413,13 @@ impl TryFrom<&[u32]> for Cigar {
 mod test {
     use super::{Cigar, CigarOperation, OpLen};
     use std::str::FromStr;
+
+    #[test]
+    fn matches_and_alignment_columns_of_example_cigar() {
+        let cigar = Cigar::from_str("3S10=1X8=1I6=1D11=2S").unwrap();
+        assert_eq!(cigar.matches(), 35);
+        assert_eq!(cigar.alignment_columns(), 38);
+    }
 
     #[test]
     fn is_empty() {
