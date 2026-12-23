@@ -30,6 +30,8 @@
   contigs. 
 * #703: For single-end alignments, collapse groups of indels that create
   staircases or detours. Can be disabled with `--no-collapse`.
+* #706: Use minibwa-based mapping quality score for single-end reads. The 
+  MAPQ score function can be selected using `--mapq-model` option.
 
 ## v0.20.0 (2026-11-06)
 

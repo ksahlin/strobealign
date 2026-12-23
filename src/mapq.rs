@@ -66,11 +66,13 @@ use crate::chain::Chain;
 use crate::cigar::{Cigar, CigarOperation, OpLen};
 use crate::modes::align::Alignment;
 
+/// Formula for the mapping quality of single-end reads
 #[derive(Default, Debug, PartialEq, Eq, Copy, Clone, clap::ValueEnum)]
 pub enum MapqModel {
-    /// 60 · (S1 − S2) / S1
+    /// 60 · (S1 − S2) / S1, where S1 and S2 are the best and second-best alignment scores
     Strobealign,
 
+    /// minibwa-style: Phred-scaled score gap to the best competing alignment with various coefficients
     #[default]
     Bwa,
 }
@@ -85,17 +87,22 @@ impl Display for MapqModel {
 }
 
 const MAX_MAPQ: f64 = 60.0;
-/// Two hits compete if they overlap on the query by at least this fraction
+/// Two alignments (or chains) compete if they overlap on the query by at least
+/// this fraction of the shorter one 
 const MASK_LEVEL: f64 = 0.5;
-/// Alignments shorter than this get length factor 1 (`mapQ_coef_len`)
+/// Alignments with fewer columns than this are not penalized for their length
+/// in identity_factor 
 const COEF_LEN: f64 = 50.0;
-/// Fraction of the read a chain must cover in the fallback mode
+/// Fraction of the read length the primary chain score must reach to get the
+/// full fallback MAPQ
 const MIN_CHAIN_COVERAGE: f64 = 0.1;
-/// chain score MAPQ coefficient
+/// Factor that converts the log-ratio of chain scores into the fallback MAPQ
 const CHAIN_COEF: f64 = 40.0;
-/// Competing chain score assumed in the fallback mode
+/// Competing chain score assumed by the fallback formula, which is used when
+/// there is no competitor
 const MIN_CHAIN_SCORE: f64 = 40.0;
 
+/// The properties of an alignment needed to compute the MAPQ.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AlignmentSummary {
     pub contig_id: usize,
@@ -118,6 +125,7 @@ pub struct AlignmentSummary {
 }
 
 impl AlignmentSummary {
+    /// Returns the summary of `alignment`
     pub fn new(alignment: &Alignment, chain: &Chain, read_len: usize, scores: &Scores) -> Self {
         let (mlen, blen) = match_and_block_length(&alignment.cigar);
         AlignmentSummary {
@@ -136,14 +144,17 @@ impl AlignmentSummary {
         }
     }
 
+    /// Returns the aligned query interval
     fn query(&self) -> Range<usize> {
         self.query_start..self.query_end
     }
 
+    /// Returns the query interval of the chain that was extended into this alignment
     fn chain_query(&self) -> Range<usize> {
         self.chain_query_start..self.chain_query_end
     }
 
+    /// Returns the fraction of alignment columns that are matches (0 if there are none)
     fn identity(&self) -> f64 {
         if self.blen == 0 {
             0.0
@@ -152,6 +163,7 @@ impl AlignmentSummary {
         }
     }
 
+    /// Returns whether both summaries describe the same alignment
     fn is_same_alignment(&self, other: &AlignmentSummary) -> bool {
         self.contig_id == other.contig_id
             && self.contig_start == other.contig_start
@@ -162,6 +174,7 @@ impl AlignmentSummary {
     }
 }
 
+/// The properties of a chain that the MAPQ depends on
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ChainSummary {
     pub query_start: usize,
@@ -186,10 +199,12 @@ impl From<&Chain> for ChainSummary {
 }
 
 impl ChainSummary {
+    /// Returns the query interval of the chain
     fn query(&self) -> Range<usize> {
         self.query_start..self.query_end
     }
 
+    /// Returns whether both chains are on the same strand and overlap on the reference
     fn overlaps_on_reference(&self, other: &ChainSummary) -> bool {
         self.is_revcomp == other.is_revcomp
             && self.ref_start < other.ref_end
@@ -197,7 +212,7 @@ impl ChainSummary {
     }
 }
 
-/// Highest running score along the alignment
+/// Returns the highest running score along the alignment
 fn dp_max(cigar: &Cigar, scores: &Scores) -> i32 {
     let mut score = 0i32;
     let mut max = 0i32;
@@ -219,7 +234,8 @@ fn dp_max(cigar: &Cigar, scores: &Scores) -> i32 {
     max
 }
 
-/// Number of matching columns and of all alignment columns (=, X, I, D)
+/// Returns the number of matching columns (=) and the number of all alignment
+/// columns (=, X, M, I, D)
 fn match_and_block_length(cigar: &Cigar) -> (usize, usize) {
     let mut mlen = 0;
     let mut blen = 0;
@@ -239,17 +255,20 @@ fn match_and_block_length(cigar: &Cigar) -> (usize, usize) {
     (mlen, blen)
 }
 
-/// Whether two query intervals overlap by at least MASK_LEVEL
+/// Returns whether two query intervals overlap by at least MASK_LEVEL of the
+/// shorter one
 fn overlaps(a: Range<usize>, b: Range<usize>) -> bool {
     let overlap = a.end.min(b.end).saturating_sub(a.start.max(b.start));
     let shorter = a.len().min(b.len());
     overlap > 0 && overlap as f64 >= MASK_LEVEL * shorter as f64
 }
 
+/// Returns the Phred-scaled likelihood ratio of two alignments 
 fn gap_mapq(delta: f64) -> f64 {
     10.0 * 4f64.log10() * delta
 }
 
+/// Returns length/identity factor for the best alignment
 fn length_factor(blen: usize, identity: f64) -> f64 {
     let blen = blen as f64;
     let c = if blen < COEF_LEN {
@@ -261,11 +280,13 @@ fn length_factor(blen: usize, identity: f64) -> f64 {
     x * x
 }
 
+/// Returns the penalty for `n_sub` competing alignments 
 fn near_best_penalty(n_sub: usize) -> f64 {
     10.0 * ((n_sub + 1) as f64).log10()
 }
 
-/// minimap2's MAPQ from chain scores, used when there is no competitor
+/// Returns the MAPQ computed from the primary chain score, 
+/// which is used when there is no competitor
 fn fallback_mapq(
     primary_chain_score: f64,
     dp_max: i32,
@@ -281,7 +302,14 @@ fn fallback_mapq(
     CHAIN_COEF * coverage_scale * identity * (1.0 - ratio) * (dp_max as f64 / a).ln()
 }
 
-/// Mapping quality of `alignments[primary]`, computed from all alignments and chains constructed for the read.
+/// Returns the mapping quality of `alignments[primary]`, computed with the
+/// formula described in the module documentation.
+///
+/// - `alignments`: all alignments made for the read
+/// - `chains`: all chains of the read, including those that were not extended
+/// - `primary_chain`: index of the chain extended into the
+///   primary alignment
+/// - `repeat_fraction`: fraction of the read's seed lookups filtered as repetitive
 pub fn bwa_mapq(
     alignments: &[AlignmentSummary],
     primary: usize,
@@ -305,7 +333,7 @@ pub fn bwa_mapq(
         .filter(|&score| best.dp_max - score <= sub_diff)
         .count();
 
-    // Get and score chain competitors
+    // Get and score chain-only competitors
     let primary_chain = primary_chain.map(|i| chains[i]);
     let competing_chain_score = chains
         .iter()
