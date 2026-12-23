@@ -45,7 +45,7 @@ impl Scores {
             .sum()
     }
 
-    /// Returns the highest running score along the alignment. 
+    /// Returns the highest running score along the alignment.
     /// Operations other than =, X, I and D are ignored. Used for MAPQ computation.
     pub fn max_running_score(&self, cigar: &Cigar) -> i32 {
         let mut score = 0i32;

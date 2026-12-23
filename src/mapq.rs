@@ -101,113 +101,25 @@ const CHAIN_COEF: f64 = 40.0;
 /// there is no competitor
 const MIN_CHAIN_SCORE: f64 = 40.0;
 
-/// The properties of an alignment needed to compute the MAPQ.
-#[derive(Debug, Clone, PartialEq)]
-pub struct AlignmentSummary {
-    pub contig_id: usize,
-    pub contig_start: usize,
-    pub ref_span: usize,
-    pub is_revcomp: bool,
-    /// Aligned part of the query (soft clips excluded)
-    pub query_start: usize,
-    pub query_end: usize,
-    /// Highest running score along the alignment
-    pub dp_max: i32,
-    /// Number of matching columns
-    pub mlen: usize,
-    /// Number of alignment columns
-    pub blen: usize,
-    /// Score of the chain that was extended into this alignment
-    pub chain_score: f32,
-    pub chain_query_start: usize,
-    pub chain_query_end: usize,
+/// Returns the aligned query interval of `alignment` (soft clips excluded)
+fn aligned_query(alignment: &Alignment, read_len: usize) -> Range<usize> {
+    alignment.soft_clip_left..read_len - alignment.soft_clip_right
 }
 
-impl AlignmentSummary {
-    /// Returns the summary of `alignment`
-    pub fn new(alignment: &Alignment, chain: &Chain, read_len: usize, scores: &Scores) -> Self {
-        AlignmentSummary {
-            contig_id: alignment.contig_id,
-            contig_start: alignment.contig_start,
-            ref_span: alignment.ref_span,
-            is_revcomp: alignment.is_revcomp,
-            query_start: alignment.soft_clip_left,
-            query_end: read_len - alignment.soft_clip_right,
-            dp_max: scores.max_running_score(&alignment.cigar),
-            mlen: alignment.cigar.matches(),
-            blen: alignment.cigar.alignment_columns(),
-            chain_score: chain.score,
-            chain_query_start: chain.query_start,
-            chain_query_end: chain.query_end,
-        }
-    }
-
-    /// Returns the aligned query interval
-    fn query(&self) -> Range<usize> {
-        self.query_start..self.query_end
-    }
-
-    /// Returns the query interval of the chain that was extended into this alignment
-    fn chain_query(&self) -> Range<usize> {
-        self.chain_query_start..self.chain_query_end
-    }
-
-    /// Returns the fraction of alignment columns that are matches (0 if there are none)
-    fn identity(&self) -> f64 {
-        if self.blen == 0 {
-            0.0
-        } else {
-            self.mlen as f64 / self.blen as f64
-        }
-    }
-
-    /// Returns whether both summaries describe the same alignment
-    fn is_same_alignment(&self, other: &AlignmentSummary) -> bool {
-        self.contig_id == other.contig_id
-            && self.contig_start == other.contig_start
-            && self.ref_span == other.ref_span
-            && self.is_revcomp == other.is_revcomp
-            && self.query_start == other.query_start
-            && self.query_end == other.query_end
-    }
+/// Returns whether two alignments are the same: same reference interval and
+/// same aligned query interval on the same strand.
+fn is_same_alignment(a: &Alignment, b: &Alignment) -> bool {
+    a.contig_id == b.contig_id
+        && a.contig_start == b.contig_start
+        && a.ref_span == b.ref_span
+        && a.is_revcomp == b.is_revcomp
+        && a.soft_clip_left == b.soft_clip_left
+        && a.soft_clip_right == b.soft_clip_right
 }
 
-/// The properties of a chain that the MAPQ depends on
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct ChainSummary {
-    pub query_start: usize,
-    pub query_end: usize,
-    pub ref_start: usize,
-    pub ref_end: usize,
-    pub is_revcomp: bool,
-    pub score: f32,
-}
-
-impl From<&Chain> for ChainSummary {
-    fn from(chain: &Chain) -> Self {
-        ChainSummary {
-            query_start: chain.query_start,
-            query_end: chain.query_end,
-            ref_start: chain.ref_start,
-            ref_end: chain.ref_end,
-            is_revcomp: chain.is_revcomp,
-            score: chain.score,
-        }
-    }
-}
-
-impl ChainSummary {
-    /// Returns the query interval of the chain
-    fn query(&self) -> Range<usize> {
-        self.query_start..self.query_end
-    }
-
-    /// Returns whether both chains are on the same strand and overlap on the reference
-    fn overlaps_on_reference(&self, other: &ChainSummary) -> bool {
-        self.is_revcomp == other.is_revcomp
-            && self.ref_start < other.ref_end
-            && other.ref_start < self.ref_end
-    }
+/// Returns whether two chains are on the same strand and overlap on the reference
+fn overlap_on_reference(a: &Chain, b: &Chain) -> bool {
+    a.is_revcomp == b.is_revcomp && a.ref_start < b.ref_end && b.ref_start < a.ref_end
 }
 
 /// Returns whether two query intervals overlap by at least MASK_LEVEL of the
@@ -266,54 +178,69 @@ fn fallback_mapq(
 ///   primary alignment
 /// - `repeat_fraction`: fraction of the read's seed lookups filtered as repetitive
 pub fn bwa_mapq(
-    alignments: &[AlignmentSummary],
+    alignments: &[Alignment],
     primary: usize,
-    chains: &[ChainSummary],
+    chains: &[Chain],
     primary_chain: usize,
     read_len: usize,
     scores: &Scores,
     repeat_fraction: f64,
 ) -> u8 {
     let best = &alignments[primary];
+    let best_query = aligned_query(best, read_len);
+    let dp_max = scores.max_running_score(&best.cigar);
     let a = scores.match_ as f64;
     let sub_diff = (scores.match_ as i32 + scores.mismatch as i32).max(scores.gap_open as i32);
 
     // Get and score aligned competitors
-    let competitor_scores = alignments
+    let competitor_scores: Vec<i32> = alignments
         .iter()
-        .filter(|other| !best.is_same_alignment(other) && overlaps(best.query(), other.query()))
-        .map(|other| other.dp_max);
-    let mut dp_max2 = competitor_scores.clone().max();
+        .filter(|other| {
+            !is_same_alignment(best, other)
+                && overlaps(best_query.clone(), aligned_query(other, read_len))
+        })
+        .map(|other| scores.max_running_score(&other.cigar))
+        .collect();
+    let mut dp_max2 = competitor_scores.iter().copied().max();
     let n_sub = competitor_scores
-        .filter(|&score| best.dp_max - score <= sub_diff)
+        .iter()
+        .filter(|&&score| dp_max - score <= sub_diff)
         .count();
 
     // Get and score chain-only competitors
-    let primary_chain = chains[primary_chain];
+    let primary_chain = &chains[primary_chain];
     let competing_chain_score = chains
         .iter()
         .filter(|chain| {
-            !primary_chain.overlaps_on_reference(chain)
-                && overlaps(best.chain_query(), chain.query())
+            !overlap_on_reference(primary_chain, chain)
+                && overlaps(
+                    primary_chain.query_start..primary_chain.query_end,
+                    chain.query_start..chain.query_end,
+                )
         })
         .map(|chain| chain.score)
         .reduce(f32::max);
-    let primary_chain_score = best.chain_score as f64;
+    let primary_chain_score = primary_chain.score as f64;
     if primary_chain_score > 0.0
         && let Some(competing_chain_score) = competing_chain_score
     {
         let ratio = (competing_chain_score as f64 / primary_chain_score).min(1.0);
-        dp_max2 = dp_max2.max(Some((best.dp_max as f64 * ratio).round() as i32));
+        dp_max2 = dp_max2.max(Some((dp_max as f64 * ratio).round() as i32));
     }
 
     // Compute MAPQ
-    let identity = best.identity();
+    let blen = best.cigar.alignment_columns();
+    let identity = if blen == 0 {
+        0.0
+    } else {
+        best.cigar.matches() as f64 / blen as f64
+    };
     let mapq = match dp_max2 {
-        Some(dp_max2) if dp_max2 > 0 && best.dp_max > 0 => {
-            let delta = (best.dp_max - dp_max2).max(0) as f64 / a;
-            gap_mapq(delta) * length_factor(best.blen, identity)
+        Some(dp_max2) if dp_max2 > 0 && dp_max > 0 => {
+            let delta = (dp_max - dp_max2).max(0) as f64 / a;
+            gap_mapq(delta) * length_factor(blen, identity)
         }
-        _ => fallback_mapq(primary_chain_score, best.dp_max, identity, read_len, a),
+        _ => fallback_mapq(primary_chain_score, dp_max, identity, read_len, a),
     };
     let mapq = (mapq - near_best_penalty(n_sub)).clamp(0.0, MAX_MAPQ);
     let mapq = mapq * (1.0 - repeat_fraction);
@@ -324,48 +251,35 @@ pub fn bwa_mapq(
 mod tests {
     use super::*;
 
-    fn summary(
-        query_start: usize,
-        query_end: usize,
-        dp_max: i32,
-        mlen: usize,
-        blen: usize,
-    ) -> AlignmentSummary {
-        AlignmentSummary {
-            contig_id: 0,
-            contig_start: 1000 + dp_max as usize,
-            ref_span: query_end - query_start,
-            is_revcomp: false,
-            query_start,
-            query_end,
-            dp_max,
-            mlen,
-            blen,
-            chain_score: (query_end - query_start) as f32,
-            chain_query_start: query_start,
-            chain_query_end: query_end,
+    fn alignment(
+        query: Range<usize>,
+        read_len: usize,
+        cigar: &str,
+        contig_start: usize,
+    ) -> Alignment {
+        Alignment {
+            contig_start,
+            ref_span: query.len(),
+            soft_clip_left: query.start,
+            soft_clip_right: read_len - query.end,
+            cigar: cigar.parse().unwrap(),
+            ..Default::default()
         }
     }
 
-    /// Returns the chains of a read whose only chain is the one extended into `alignment`
-    fn only_chain_of(alignment: &AlignmentSummary) -> [ChainSummary; 1] {
-        [chain(
-            alignment.chain_query_start,
-            alignment.chain_query_end,
-            alignment.chain_score,
-            alignment.contig_start,
-        )]
-    }
-
-    fn chain(query_start: usize, query_end: usize, score: f32, ref_start: usize) -> ChainSummary {
-        ChainSummary {
-            query_start,
-            query_end,
+    fn chain(query: Range<usize>, ref_start: usize, score: f32) -> Chain {
+        Chain {
+            query_start: query.start,
+            query_end: query.end,
             ref_start,
-            ref_end: ref_start + query_end - query_start,
-            is_revcomp: false,
+            ref_end: ref_start + query.len(),
             score,
+            ..Default::default()
         }
+    }
+
+    fn mapq(alignments: &[Alignment], chains: &[Chain], read_len: usize) -> u8 {
+        bwa_mapq(alignments, 0, chains, 0, read_len, &Scores::default(), 0.0)
     }
 
     #[test]
@@ -378,178 +292,104 @@ mod tests {
 
     #[test]
     fn worked_example() {
-        let alignments = vec![summary(3, 40, 38, 35, 38), summary(3, 40, 22, 30, 38)];
-        let mapq = bwa_mapq(
-            &alignments,
-            0,
-            &only_chain_of(&alignments[0]),
-            0,
-            40,
-            &Scores::default(),
-            0.0,
-        );
-        assert_eq!(mapq, 35);
+        let alignments = [
+            alignment(3..40, 40, "10=1X8=1I6=1D11=", 1000),
+            alignment(3..40, 40, "11=1X4=1X4=1X4=1X4=1X4=1X", 2000),
+        ];
+        assert_eq!(mapq(&alignments, &[chain(3..40, 0, 37.0)], 40), 35);
     }
 
     #[test]
     fn tie_gives_zero() {
-        let alignments = vec![
-            summary(0, 150, 300, 150, 150),
-            summary(0, 150, 300, 150, 150),
+        let alignments = [
+            alignment(0..150, 150, "150=", 1000),
+            alignment(0..150, 150, "150=", 6000),
         ];
-        let mut other = alignments.clone();
-        other[1].contig_start += 5000;
-        assert_eq!(
-            bwa_mapq(
-                &other,
-                0,
-                &only_chain_of(&other[0]),
-                0,
-                150,
-                &Scores::default(),
-                0.0
-            ),
-            0
-        );
+        assert_eq!(mapq(&alignments, &[chain(0..150, 0, 150.0)], 150), 0);
     }
 
     #[test]
     fn one_mismatch_gap_at_150bp() {
-        let mut alignments = vec![
-            summary(0, 150, 300, 150, 150),
-            summary(0, 150, 290, 149, 150),
+        let alignments = [
+            alignment(0..150, 150, "150=", 1000),
+            alignment(0..150, 150, "75=1X74=", 6000),
         ];
-        alignments[1].contig_start += 5000;
-        assert_eq!(
-            bwa_mapq(
-                &alignments,
-                0,
-                &only_chain_of(&alignments[0]),
-                0,
-                150,
-                &Scores::default(),
-                0.0
-            ),
-            15
-        );
+        assert_eq!(mapq(&alignments, &[chain(0..150, 0, 150.0)], 150), 15);
     }
 
     #[test]
     fn identical_alignment_is_not_a_competitor() {
-        let alignments = vec![
-            summary(0, 150, 300, 150, 150),
-            summary(0, 150, 300, 150, 150),
+        let alignments = [
+            alignment(0..150, 150, "150=", 1000),
+            alignment(0..150, 150, "150=", 1000),
         ];
         // No aligned competitor, no other chain → fallback with MIN_CHAIN_SCORE = 40
-        let mapq = bwa_mapq(
-            &alignments,
-            0,
-            &only_chain_of(&alignments[0]),
-            0,
-            150,
-            &Scores::default(),
-            0.0,
-        );
-        assert_eq!(mapq, 60);
+        assert_eq!(mapq(&alignments, &[chain(0..150, 0, 150.0)], 150), 60);
     }
 
     #[test]
     fn non_overlapping_hit_is_not_a_competitor() {
         // second hit covers another part of the read (chimeric)
-        let alignments = vec![
-            summary(0, 100, 200, 100, 100),
-            summary(85, 150, 130, 65, 65),
+        let alignments = [
+            alignment(0..100, 150, "100=", 1000),
+            alignment(85..150, 150, "65=", 5000),
         ];
-        let chains = [chain(0, 100, 100.0, 0), chain(85, 150, 65.0, 1000)];
-        let mapq = bwa_mapq(&alignments, 0, &chains, 0, 150, &Scores::default(), 0.0);
-        assert_eq!(mapq, 60);
+        let chains = [chain(0..100, 0, 100.0), chain(85..150, 1000, 65.0)];
+        assert_eq!(mapq(&alignments, &chains, 150), 60);
     }
 
     #[test]
     fn competing_chain_without_alignment() {
-        let alignments = vec![summary(0, 150, 300, 150, 150)];
-        let chains = [chain(0, 150, 150.0, 0), chain(0, 150, 147.0, 1000)];
-        let mapq = bwa_mapq(&alignments, 0, &chains, 0, 150, &Scores::default(), 0.0);
-        assert_eq!(mapq, 11);
+        let alignments = [alignment(0..150, 150, "150=", 1000)];
+        let chains = [chain(0..150, 0, 150.0), chain(0..150, 1000, 147.0)];
+        assert_eq!(mapq(&alignments, &chains, 150), 11);
     }
 
     #[test]
     fn near_best_hits_are_penalized() {
-        let mut alignments = vec![summary(0, 150, 300, 150, 150)];
-        for i in 0..3 {
-            let mut s = summary(0, 150, 250, 145, 150);
-            s.contig_start += 1000 * (i + 1);
-            alignments.push(s);
+        let primary = alignment(0..150, 150, "150=", 1000);
+        let chains = [chain(0..150, 0, 150.0)];
+
+        let mut alignments = vec![primary.clone()];
+        for i in 1..=3 {
+            alignments.push(alignment(0..150, 150, "125=25X", 1000 + 1000 * i));
         }
-        assert_eq!(
-            bwa_mapq(
-                &alignments,
-                0,
-                &only_chain_of(&alignments[0]),
-                0,
-                150,
-                &Scores::default(),
-                0.0
-            ),
-            60
-        );
-        for s in alignments.iter_mut().skip(1) {
-            s.dp_max = 290;
+        assert_eq!(mapq(&alignments, &chains, 150), 60);
+
+        let mut alignments = vec![primary];
+        for i in 1..=3 {
+            alignments.push(alignment(0..150, 150, "75=1X74=", 1000 + 1000 * i));
         }
-        assert_eq!(
-            bwa_mapq(
-                &alignments,
-                0,
-                &only_chain_of(&alignments[0]),
-                0,
-                150,
-                &Scores::default(),
-                0.0
-            ),
-            12
-        );
+        assert_eq!(mapq(&alignments, &chains, 150), 12);
     }
 
     #[test]
     fn chain_at_primary_locus_is_not_a_competitor() {
-        let alignments = vec![summary(0, 150, 300, 150, 150)];
-        let chains = [chain(0, 150, 150.0, 0), chain(0, 80, 147.0, 10)];
-        let mapq = bwa_mapq(&alignments, 0, &chains, 0, 150, &Scores::default(), 0.0);
-        assert_eq!(mapq, 60);
+        let alignments = [alignment(0..150, 150, "150=", 1000)];
+        let chains = [chain(0..150, 0, 150.0), chain(0..80, 10, 147.0)];
+        assert_eq!(mapq(&alignments, &chains, 150), 60);
     }
 
     #[test]
     fn chain_competitor_estimates_dp_max2() {
         // aligned competitor far below, unextended chain at 0.9 of primary_chain_score
-        let mut alignments = vec![
-            summary(0, 150, 300, 150, 150),
-            summary(0, 150, 200, 130, 150),
+        let alignments = [
+            alignment(0..150, 150, "150=", 1000),
+            alignment(0..150, 150, "100=50X", 6000),
         ];
-        alignments[0].chain_score = 100.0;
-        alignments[1].contig_start += 5000;
         let chains = [
-            chain(0, 150, 100.0, 0),
-            chain(0, 150, 50.0, 5000),
-            chain(0, 150, 90.0, 9000),
+            chain(0..150, 0, 100.0),
+            chain(0..150, 5000, 50.0),
+            chain(0..150, 9000, 90.0),
         ];
-        let mapq = bwa_mapq(&alignments, 0, &chains, 0, 150, &Scores::default(), 0.0);
-        assert_eq!(mapq, 55);
+        assert_eq!(mapq(&alignments, &chains, 150), 55);
     }
 
     #[test]
     fn repeat_fraction_scales_mapq() {
-        let alignments = vec![summary(0, 150, 300, 150, 150)];
-        assert_eq!(
-            bwa_mapq(
-                &alignments,
-                0,
-                &only_chain_of(&alignments[0]),
-                0,
-                150,
-                &Scores::default(),
-                0.75
-            ),
-            15
-        );
+        let alignments = [alignment(0..150, 150, "150=", 1000)];
+        let chains = [chain(0..150, 0, 150.0)];
+        let mapq = bwa_mapq(&alignments, 0, &chains, 0, 150, &Scores::default(), 0.75);
+        assert_eq!(mapq, 15);
     }
 }

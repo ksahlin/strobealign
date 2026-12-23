@@ -30,7 +30,7 @@ use crate::io::sam::{
     SamRecord, UNMAP,
 };
 use crate::leftalign::left_align_indels;
-use crate::mapq::{AlignmentSummary, ChainSummary, MapqModel, bwa_mapq};
+use crate::mapq::{MapqModel, bwa_mapq};
 use crate::mcsstrategy::McsStrategy;
 use crate::modes::mapping_quality;
 use crate::read::Read;
@@ -95,7 +95,7 @@ impl Default for MappingParameters {
 /// This uses contig-relative ("unflattened") coordinates because the
 /// conversion from the flat position needs to be done anyway before aligning
 /// to ensure we don’t align across contigs.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Alignment {
     pub contig_id: usize,
     pub contig_start: usize,
@@ -511,15 +511,8 @@ pub fn align_single_end_read(
 
     let read = Read::new(&record.sequence);
     let use_bwa_mapq = mapping_parameters.mapq_model == MapqModel::Bwa;
-    // For the bwa MAPQ model: every alignment made, and all chains
-    let mut summaries = Vec::new();
-    let mut best_summary_index = 0;
+    // For the bwa MAPQ model: the chain extended into the best alignment
     let mut best_chain_index = 0;
-    let chain_summaries: Vec<ChainSummary> = if use_bwa_mapq {
-        chains.iter().map(ChainSummary::from).collect()
-    } else {
-        vec![]
-    };
     let primary_timer = Instant::now();
     for (tries, (chain_index, chain)) in chains
         .iter_mut()
@@ -551,16 +544,6 @@ pub fn align_single_end_read(
 
         details.align.add_alignment(&alignment);
 
-        let summary_index = summaries.len();
-        if use_bwa_mapq {
-            summaries.push(AlignmentSummary::new(
-                &alignment,
-                chain,
-                record.sequence.len(),
-                &aligner.scores,
-            ));
-        }
-
         if alignment.score >= best_score {
             second_best_score = best_score;
             let mut update_best = false;
@@ -578,7 +561,6 @@ pub fn align_single_end_read(
                 }
             }
             if update_best {
-                best_summary_index = summary_index;
                 best_chain_index = chain_index;
                 best_score = alignment.score;
                 best_alignment = Some(alignment.clone());
@@ -590,7 +572,8 @@ pub fn align_single_end_read(
         } else if alignment.score > second_best_score {
             second_best_score = alignment.score;
         }
-        if mapping_parameters.max_secondary > 0 {
+        // The bwa MAPQ model needs all alignments
+        if mapping_parameters.max_secondary > 0 || use_bwa_mapq {
             alignments.push(alignment);
         }
     }
@@ -607,9 +590,9 @@ pub fn align_single_end_read(
             (60 * (best_score - second_best_score)).div_ceil(best_score) as u8
         }
         MapqModel::Bwa => bwa_mapq(
-            &summaries,
-            best_summary_index,
-            &chain_summaries,
+            &alignments,
+            best_index,
+            chains,
             best_chain_index,
             record.sequence.len(),
             &aligner.scores,
