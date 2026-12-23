@@ -30,7 +30,7 @@ use crate::io::sam::{
     SamRecord, UNMAP,
 };
 use crate::leftalign::left_align_indels;
-use crate::mapq::{AlignmentSummary, MapqModel, bwa_mapq};
+use crate::mapq::{AlignmentSummary, ChainSummary, MapqModel, bwa_mapq};
 use crate::mcsstrategy::McsStrategy;
 use crate::modes::mapping_quality;
 use crate::read::Read;
@@ -510,13 +510,20 @@ pub fn align_single_end_read(
 
     let read = Read::new(&record.sequence);
     let use_bwa_mapq = mapping_parameters.mapq_model == MapqModel::Bwa;
-    // For the bwa MAPQ model: every alignment made
+    // For the bwa MAPQ model: every alignment made, and all chains
     let mut summaries = Vec::new();
     let mut best_summary_index = 0;
+    let mut best_chain_index = 0;
+    let chain_summaries: Vec<ChainSummary> = if use_bwa_mapq {
+        chains.iter().map(ChainSummary::from).collect()
+    } else {
+        vec![]
+    };
     let primary_timer = Instant::now();
-    for (tries, chain) in chains
+    for (tries, (chain_index, chain)) in chains
         .iter_mut()
-        .filter(|chain| !chain.is_supplementary)
+        .enumerate()
+        .filter(|(_, chain)| !chain.is_supplementary)
         .take(mapping_parameters.max_tries)
         .enumerate()
     {
@@ -570,6 +577,7 @@ pub fn align_single_end_read(
             }
             if update_best {
                 best_summary_index = summaries.len().saturating_sub(1);
+                best_chain_index = chain_index;
                 best_score = alignment.score;
                 best_alignment = Some(alignment.clone());
                 best_index = alignments.len();
@@ -599,6 +607,8 @@ pub fn align_single_end_read(
         MapqModel::Bwa => bwa_mapq(
             &summaries,
             best_summary_index,
+            &chain_summaries,
+            Some(best_chain_index),
             record.sequence.len(),
             &aligner.scores,
         ),
