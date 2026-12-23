@@ -291,7 +291,7 @@ mod tests {
     }
 
     #[test]
-    fn worked_example() {
+    fn score_gap_is_scaled_by_identity_factor() {
         let alignments = [
             alignment(3..40, 40, "10=1X8=1I6=1D11=", 1000),
             alignment(3..40, 40, "11=1X4=1X4=1X4=1X4=1X4=1X", 2000),
@@ -309,7 +309,7 @@ mod tests {
     }
 
     #[test]
-    fn one_mismatch_gap_at_150bp() {
+    fn competitor_one_mismatch_behind_gives_mapq_15() {
         let alignments = [
             alignment(0..150, 150, "150=", 1000),
             alignment(0..150, 150, "75=1X74=", 6000),
@@ -339,7 +339,7 @@ mod tests {
     }
 
     #[test]
-    fn competing_chain_without_alignment() {
+    fn unextended_competing_chain_lowers_mapq() {
         let alignments = [alignment(0..150, 150, "150=", 1000)];
         let chains = [chain(0..150, 0, 150.0), chain(0..150, 1000, 147.0)];
         assert_eq!(mapq(&alignments, &chains, 150), 11);

@@ -425,7 +425,7 @@ mod test {
     }
 
     #[test]
-    fn max_running_score_of_example_alignment() {
+    fn max_running_score_subtracts_mismatch_and_gap_penalties() {
         let cigar: Cigar = "10=1X8=1I6=1D11=".parse().unwrap();
         // running score: 20, 12, 28, 16, 28, 16, 38
         assert_eq!(Scores::default().max_running_score(&cigar), 38);

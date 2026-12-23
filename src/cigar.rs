@@ -415,7 +415,7 @@ mod test {
     use std::str::FromStr;
 
     #[test]
-    fn matches_and_alignment_columns_of_example_cigar() {
+    fn matches_and_alignment_columns_ignore_soft_clips() {
         let cigar = Cigar::from_str("3S10=1X8=1I6=1D11=2S").unwrap();
         assert_eq!(cigar.matches(), 35);
         assert_eq!(cigar.alignment_columns(), 38);
