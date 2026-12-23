@@ -30,6 +30,7 @@ use crate::io::sam::{
     SamRecord, UNMAP,
 };
 use crate::leftalign::left_align_indels;
+use crate::mapq::{AlignmentSummary, MapqModel, bwa_mapq};
 use crate::mcsstrategy::McsStrategy;
 use crate::modes::mapping_quality;
 use crate::read::Read;
@@ -59,6 +60,7 @@ pub struct MappingParameters {
     pub min_repeat_unit_length: usize,
     pub duplication_band: usize,
     pub collapse: bool,
+    pub mapq_model: MapqModel,
 }
 
 impl Default for MappingParameters {
@@ -81,6 +83,7 @@ impl Default for MappingParameters {
             min_repeat_unit_length: 20,
             duplication_band: 20,
             collapse: true,
+            mapq_model: MapqModel::default(),
         }
     }
 }
@@ -506,6 +509,10 @@ pub fn align_single_end_read(
     let mut best_alignment = None;
 
     let read = Read::new(&record.sequence);
+    let use_bwa_mapq = mapping_parameters.mapq_model == MapqModel::Bwa;
+    // For the bwa MAPQ model: every alignment made
+    let mut summaries = Vec::new();
+    let mut best_summary_index = 0;
     let primary_timer = Instant::now();
     for (tries, chain) in chains
         .iter_mut()
@@ -536,6 +543,15 @@ pub fn align_single_end_read(
 
         details.align.add_alignment(&alignment);
 
+        if use_bwa_mapq {
+            summaries.push(AlignmentSummary::new(
+                &alignment,
+                chain,
+                record.sequence.len(),
+                &aligner.scores,
+            ));
+        }
+
         if alignment.score >= best_score {
             second_best_score = best_score;
             let mut update_best = false;
@@ -553,6 +569,7 @@ pub fn align_single_end_read(
                 }
             }
             if update_best {
+                best_summary_index = summaries.len().saturating_sub(1);
                 best_score = alignment.score;
                 best_alignment = Some(alignment.clone());
                 best_index = alignments.len();
@@ -575,7 +592,17 @@ pub fn align_single_end_read(
             details,
         );
     };
-    let mapq = (60 * (best_score - second_best_score)).div_ceil(best_score) as u8;
+    let mapq = match mapping_parameters.mapq_model {
+        MapqModel::Strobealign => {
+            (60 * (best_score - second_best_score)).div_ceil(best_score) as u8
+        }
+        MapqModel::Bwa => bwa_mapq(
+            &summaries,
+            best_summary_index,
+            record.sequence.len(),
+            &aligner.scores,
+        ),
+    };
 
     let supplementary = if mapping_parameters.supplementary {
         let supplementary_timer = Instant::now();

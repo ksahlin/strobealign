@@ -33,6 +33,7 @@ use strobealign::io::reads::{
 use strobealign::io::record::{RecordPair, SequenceRecord};
 use strobealign::io::sam::{ReadGroup, SamHeader};
 use strobealign::io::xopen::xopen;
+use strobealign::mapq::MapqModel;
 use strobealign::modes::abundance::{abundances_paired_end_read, abundances_single_end_read};
 use strobealign::modes::align::{
     MappingParameters, SamOutput, align_paired_end_read, align_single_end_read,
@@ -224,6 +225,10 @@ struct Args {
     /// Maximum number of mapping sites to try
     #[arg(short = 'M', default_value_t = MappingParameters::default().max_tries, help_heading = "Search parameters")]
     max_tries: usize,
+
+    /// Mapping quality model for single-end reads
+    #[arg(long = "mapq-model", value_enum, value_name = "MODEL", default_value_t = MapqModel::default(), help_heading = "Search parameters")]
+    mapq_model: MapqModel,
 
     /// Maximum allowed distance (in nucleotides) between filtered seeds.
     /// The lower the value, the more seeds are rescued.
@@ -629,6 +634,7 @@ fn run() -> Result<(), CliError> {
         min_repeat_unit_length: args.min_repeat_unit_length,
         duplication_band: args.duplication_band,
         collapse: args.collapse,
+        mapq_model: args.mapq_model,
     };
 
     let chaining_parameters = ChainingParameters {

@@ -11,6 +11,7 @@ pub mod indexer;
 pub mod insertsize;
 pub mod io;
 pub mod leftalign;
+pub mod mapq;
 pub mod math;
 pub mod mcsstrategy;
 pub mod modes;
