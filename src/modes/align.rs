@@ -30,6 +30,7 @@ use crate::io::sam::{
     SamRecord, UNMAP,
 };
 use crate::leftalign::left_align_indels;
+use crate::mapq::{MapqModel, bwa_mapq};
 use crate::mcsstrategy::McsStrategy;
 use crate::modes::mapping_quality;
 use crate::read::Read;
@@ -59,6 +60,7 @@ pub struct MappingParameters {
     pub min_repeat_unit_length: usize,
     pub duplication_band: usize,
     pub collapse: bool,
+    pub mapq_model: MapqModel,
 }
 
 impl Default for MappingParameters {
@@ -81,6 +83,7 @@ impl Default for MappingParameters {
             min_repeat_unit_length: 20,
             duplication_band: 20,
             collapse: true,
+            mapq_model: MapqModel::default(),
         }
     }
 }
@@ -92,7 +95,7 @@ impl Default for MappingParameters {
 /// This uses contig-relative ("unflattened") coordinates because the
 /// conversion from the flat position needs to be done anyway before aligning
 /// to ensure we don’t align across contigs.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct Alignment {
     pub contig_id: usize,
     pub contig_start: usize,
@@ -486,6 +489,7 @@ pub fn align_single_end_read(
     aligner: &Aligner,
     rng: &mut Rng,
 ) -> (Vec<SamRecord>, Details) {
+    let repeat_fraction = hits_details.filtered_fraction();
     let mut details = Details::new(hits_details, chain_details);
 
     let timer = Instant::now();
@@ -506,10 +510,14 @@ pub fn align_single_end_read(
     let mut best_alignment = None;
 
     let read = Read::new(&record.sequence);
+    let use_bwa_mapq = mapping_parameters.mapq_model == MapqModel::Bwa;
+    // For the bwa MAPQ model: the chain extended into the best alignment
+    let mut best_chain_index = 0;
     let primary_timer = Instant::now();
-    for (tries, chain) in chains
+    for (tries, (chain_index, chain)) in chains
         .iter_mut()
-        .filter(|chain| !chain.is_supplementary)
+        .enumerate()
+        .filter(|(_, chain)| !chain.is_supplementary)
         .take(mapping_parameters.max_tries)
         .enumerate()
     {
@@ -553,6 +561,7 @@ pub fn align_single_end_read(
                 }
             }
             if update_best {
+                best_chain_index = chain_index;
                 best_score = alignment.score;
                 best_alignment = Some(alignment.clone());
                 best_index = alignments.len();
@@ -563,7 +572,8 @@ pub fn align_single_end_read(
         } else if alignment.score > second_best_score {
             second_best_score = alignment.score;
         }
-        if mapping_parameters.max_secondary > 0 {
+        // The bwa MAPQ model needs all alignments
+        if mapping_parameters.max_secondary > 0 || use_bwa_mapq {
             alignments.push(alignment);
         }
     }
@@ -575,7 +585,20 @@ pub fn align_single_end_read(
             details,
         );
     };
-    let mapq = (60 * (best_score - second_best_score)).div_ceil(best_score) as u8;
+    let mapq = match mapping_parameters.mapq_model {
+        MapqModel::Strobealign => {
+            (60 * (best_score - second_best_score)).div_ceil(best_score) as u8
+        }
+        MapqModel::Bwa => bwa_mapq(
+            &alignments,
+            best_index,
+            chains,
+            best_chain_index,
+            record.sequence.len(),
+            &aligner.scores,
+            repeat_fraction,
+        ),
+    };
 
     let supplementary = if mapping_parameters.supplementary {
         let supplementary_timer = Instant::now();
