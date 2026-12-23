@@ -3,7 +3,7 @@
 //! This follows the short-read MAPQ of minibwa (`mb_set_mapq`):
 //!
 //! ```text
-//! MAPQ = clamp(10·log10(4) · Δ · identity_factor − num_candidates_penalty, 0, 60)
+//! MAPQ = clamp(10·log10(4) · Δ · identity_factor − num_candidates_penalty, 0, 60) · (1 - repeat_fraction)
 //!
 //! Δ       = (dp_max − dp_max2) / a, where
 //! dp_max  = highest running score along the alignment,
@@ -22,6 +22,9 @@
 //! n_sub is the number of competing alignments that are nearly as good: dp_max − dp_max2 is
 //! at most max(a + mismatch penalty, gap open penalty). The penalty divides the likelihood of
 //! the alignment being correct by n_sub + 1.
+//!
+//! repeat_fraction = fraction of the read's seed lookups filtered as repetitive.
+//! In high-copy repeats the equally good copies are often never found, because their seeds were filtered.
 //! ```
 //!
 //! Additionally, a chain can compete with the primary alignment even
@@ -53,6 +56,7 @@
 //! Differences to minibwa:
 //! - minibwa uses c = 3 = ⌊ln 50⌋ in identity_factor, because of an integer truncation.
 //! - dp_max uses affine gap cost, while minibwa charges one fixed cost per gap.
+//! - minibwa has no repeat_scale
 
 use std::fmt::{Display, Formatter};
 use std::ops::Range;
@@ -285,6 +289,7 @@ pub fn bwa_mapq(
     primary_chain: Option<usize>,
     read_len: usize,
     scores: &Scores,
+    repeat_fraction: f64,
 ) -> u8 {
     let best = &alignments[primary];
     let a = scores.match_ as f64;
@@ -328,6 +333,7 @@ pub fn bwa_mapq(
         _ => fallback_mapq(primary_chain_score, best.dp_max, identity, read_len, a),
     };
     let mapq = (mapq - near_best_penalty(n_sub)).clamp(0.0, MAX_MAPQ);
+    let mapq = mapq * (1.0 - repeat_fraction.clamp(0.0, 1.0));
     mapq.round() as u8
 }
 
@@ -401,7 +407,7 @@ mod tests {
     #[test]
     fn worked_example() {
         let alignments = vec![summary(3, 40, 38, 35, 38), summary(3, 40, 22, 30, 38)];
-        let mapq = bwa_mapq(&alignments, 0, &[], None, 40, &Scores::default());
+        let mapq = bwa_mapq(&alignments, 0, &[], None, 40, &Scores::default(), 0.0);
         assert_eq!(mapq, 35);
     }
 
@@ -413,7 +419,10 @@ mod tests {
         ];
         let mut other = alignments.clone();
         other[1].contig_start += 5000;
-        assert_eq!(bwa_mapq(&other, 0, &[], None, 150, &Scores::default()), 0);
+        assert_eq!(
+            bwa_mapq(&other, 0, &[], None, 150, &Scores::default(), 0.0),
+            0
+        );
     }
 
     #[test]
@@ -424,7 +433,7 @@ mod tests {
         ];
         alignments[1].contig_start += 5000;
         assert_eq!(
-            bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default()),
+            bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default(), 0.0),
             15
         );
     }
@@ -436,7 +445,7 @@ mod tests {
             summary(0, 150, 300, 150, 150),
         ];
         // No aligned competitor, no other chain → fallback with MIN_CHAIN_SCORE = 40
-        let mapq = bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default());
+        let mapq = bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default(), 0.0);
         assert_eq!(mapq, 60);
     }
 
@@ -448,7 +457,15 @@ mod tests {
             summary(85, 150, 130, 65, 65),
         ];
         let chains = [chain(0, 100, 100.0, 0), chain(85, 150, 65.0, 1000)];
-        let mapq = bwa_mapq(&alignments, 0, &chains, Some(0), 150, &Scores::default());
+        let mapq = bwa_mapq(
+            &alignments,
+            0,
+            &chains,
+            Some(0),
+            150,
+            &Scores::default(),
+            0.0,
+        );
         assert_eq!(mapq, 60);
     }
 
@@ -456,7 +473,15 @@ mod tests {
     fn competing_chain_without_alignment() {
         let alignments = vec![summary(0, 150, 300, 150, 150)];
         let chains = [chain(0, 150, 150.0, 0), chain(0, 150, 147.0, 1000)];
-        let mapq = bwa_mapq(&alignments, 0, &chains, Some(0), 150, &Scores::default());
+        let mapq = bwa_mapq(
+            &alignments,
+            0,
+            &chains,
+            Some(0),
+            150,
+            &Scores::default(),
+            0.0,
+        );
         assert_eq!(mapq, 11);
     }
 
@@ -469,14 +494,14 @@ mod tests {
             alignments.push(s);
         }
         assert_eq!(
-            bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default()),
+            bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default(), 0.0),
             60
         );
         for s in alignments.iter_mut().skip(1) {
             s.dp_max = 290;
         }
         assert_eq!(
-            bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default()),
+            bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default(), 0.0),
             12
         );
     }
@@ -485,7 +510,15 @@ mod tests {
     fn chain_at_primary_locus_is_not_a_competitor() {
         let alignments = vec![summary(0, 150, 300, 150, 150)];
         let chains = [chain(0, 150, 150.0, 0), chain(0, 80, 147.0, 10)];
-        let mapq = bwa_mapq(&alignments, 0, &chains, Some(0), 150, &Scores::default());
+        let mapq = bwa_mapq(
+            &alignments,
+            0,
+            &chains,
+            Some(0),
+            150,
+            &Scores::default(),
+            0.0,
+        );
         assert_eq!(mapq, 60);
     }
 
@@ -503,7 +536,24 @@ mod tests {
             chain(0, 150, 50.0, 5000),
             chain(0, 150, 90.0, 9000),
         ];
-        let mapq = bwa_mapq(&alignments, 0, &chains, Some(0), 150, &Scores::default());
+        let mapq = bwa_mapq(
+            &alignments,
+            0,
+            &chains,
+            Some(0),
+            150,
+            &Scores::default(),
+            0.0,
+        );
         assert_eq!(mapq, 55);
+    }
+
+    #[test]
+    fn repeat_fraction_scales_mapq() {
+        let alignments = vec![summary(0, 150, 300, 150, 150)];
+        assert_eq!(
+            bwa_mapq(&alignments, 0, &[], None, 150, &Scores::default(), 0.75),
+            15
+        );
     }
 }

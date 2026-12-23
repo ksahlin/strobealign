@@ -489,6 +489,11 @@ pub fn align_single_end_read(
     aligner: &Aligner,
     rng: &mut Rng,
 ) -> (Vec<SamRecord>, Details) {
+    let repeat_fraction = if hits_details.total_hits() > 0 {
+        hits_details.total_filtered() as f64 / hits_details.total_hits() as f64
+    } else {
+        0.0
+    };
     let mut details = Details::new(hits_details, chain_details);
 
     let timer = Instant::now();
@@ -611,6 +616,7 @@ pub fn align_single_end_read(
             Some(best_chain_index),
             record.sequence.len(),
             &aligner.scores,
+            repeat_fraction,
         ),
     };
 
