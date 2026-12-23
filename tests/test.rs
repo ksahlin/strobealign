@@ -198,3 +198,115 @@ fn duplication_sam() {
     let a = p.assert();
     a.success().stdout(predicate::str::diff(expected));
 }
+
+/// Mate rescue must not award a proper-pair score bonus to alignments on different contigs.
+#[test]
+fn rescue_read_requires_same_contig_for_proper_pair() -> Result<(), Box<dyn Error>> {
+    fn rand_dna(state: &mut u64, len: usize) -> Vec<u8> {
+        const BASES: [u8; 4] = *b"ACGT";
+        (0..len)
+            .map(|_| {
+                *state = state
+                    .wrapping_mul(6_364_136_223_846_793_005)
+                    .wrapping_add(1);
+                BASES[((*state >> 32) & 3) as usize]
+            })
+            .collect()
+    }
+    fn flip(b: u8) -> u8 {
+        match b {
+            b'A' => b'C',
+            b'C' => b'G',
+            b'G' => b'T',
+            _ => b'A',
+        }
+    }
+    fn revcomp(seq: &[u8]) -> Vec<u8> {
+        seq.iter()
+            .rev()
+            .map(|&b| match b {
+                b'A' => b'T',
+                b'T' => b'A',
+                b'C' => b'G',
+                _ => b'C',
+            })
+            .collect()
+    }
+
+    let mut rng = 107u64;
+    let mut base_a = rand_dna(&mut rng, 6_000);
+    let mut base_b = rand_dna(&mut rng, 6_000);
+    let hom = rand_dna(&mut rng, 600);
+    let r1_seq = &hom[0..150];
+    let mut hom_a = hom.clone();
+    let mut hom_b = hom.clone();
+    hom_b[75] = flip(hom_b[75]);
+
+    let mut r2_fwd = hom[250..400].to_vec();
+    for pos in [8, 24, 40, 56, 72, 88, 104, 120, 136] {
+        r2_fwd[pos] = flip(r2_fwd[pos]);
+    }
+    let r2_seq = revcomp(&r2_fwd);
+
+    for pos in [16, 32, 48, 64] {
+        hom_a[250 + pos] = flip(hom_a[250 + pos]);
+    }
+
+    // Place the homologous locus at the same 0-based offset (500) on both contigs.
+    base_a[500..1100].copy_from_slice(&hom_a);
+    base_b[500..1100].copy_from_slice(&hom_b);
+
+    let dir = temp_dir::TempDir::new()?;
+    let ref_fa = dir.child("ref.fa");
+    let r1_fq = dir.child("r1.fq");
+    let r2_fq = dir.child("r2.fq");
+    let qual = "I".repeat(150);
+
+    std::fs::write(
+        &ref_fa,
+        format!(
+            ">contigA\n{}\n>contigB\n{}\n",
+            str::from_utf8(&base_a)?,
+            str::from_utf8(&base_b)?
+        ),
+    )?;
+    std::fs::write(
+        &r1_fq,
+        format!("@sentinel\n{}\n+\n{}\n", str::from_utf8(r1_seq)?, qual),
+    )?;
+    std::fs::write(
+        &r2_fq,
+        format!("@sentinel\n{}\n+\n{}\n", str::from_utf8(&r2_seq)?, qual),
+    )?;
+
+    let output = cmd()
+        .args(["-t", "1", "-A", "2", "-B", "2"])
+        .args([&ref_fa, &r1_fq, &r2_fq])
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+
+    let mut r1_rname = None;
+    let mut r2_rname = None;
+    for line in str::from_utf8(&output)?.lines() {
+        if line.is_empty() || line.starts_with('@') {
+            continue;
+        }
+        let cols: Vec<&str> = line.split('\t').collect();
+        let flag: u16 = cols[1].parse()?;
+        if flag & 0x900 != 0 {
+            continue;
+        }
+        if flag & 0x40 != 0 {
+            r1_rname = Some(cols[2].to_string());
+        } else if flag & 0x80 != 0 {
+            r2_rname = Some(cols[2].to_string());
+        }
+    }
+
+    assert_eq!(r1_rname.as_deref(), Some("contigB"));
+    assert_eq!(r2_rname.as_deref(), Some("contigB"));
+    Ok(())
+}

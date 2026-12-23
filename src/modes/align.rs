@@ -1230,7 +1230,8 @@ fn rescue_read(
             if let Some(a2) = a2 {
                 let dist = a1.contig_start.abs_diff(a2.contig_start);
                 let mut score = (a1.score + a2.score) as f32;
-                score += if (a1.is_revcomp ^ a2.is_revcomp)
+                score += if a1.contig_id == a2.contig_id
+                    && (a1.is_revcomp ^ a2.is_revcomp)
                     && insert_size_distribution.is_proper4(dist)
                 {
                     insert_size_distribution.proper_pair_bonus_nomax(dist)
